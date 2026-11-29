@@ -25,6 +25,7 @@ import type { DatabaseManager } from '../database/DatabaseManager.js';
 import type { Identifiable, KeyValueStore, Repository } from '../database/types.js';
 import { CustomEmbed } from '../helpers/Embeds.js';
 import { createPaginator, type PaginationOptions } from '../helpers/Paginator.js';
+import type { InterpolationParams } from '../i18n/types.js';
 
 export class CommandContext {
   constructor(
@@ -211,6 +212,12 @@ export class CommandContext {
 
   get player() {
     return this.guildId ? this.client.music.getPlayer(this.guildId) : undefined;
+  }
+
+  // --- Internationalization (i18n) ---
+  t(key: string, params?: InterpolationParams, locale?: string): string {
+    const targetLocale = locale ?? this.client.i18n.resolveLocale(this);
+    return this.client.i18n.translate(targetLocale, key, params);
   }
 }
 
@@ -523,6 +530,12 @@ export class UserCommandContext {
   get player() {
     return this.guildId ? this.client.music.getPlayer(this.guildId) : undefined;
   }
+
+  // --- Internationalization (i18n) ---
+  t(key: string, params?: InterpolationParams, locale?: string): string {
+    const targetLocale = locale ?? this.client.i18n.resolveLocale(this);
+    return this.client.i18n.translate(targetLocale, key, params);
+  }
 }
 
 export class MessageCommandContext {
@@ -641,5 +654,11 @@ export class MessageCommandContext {
 
   get player() {
     return this.guildId ? this.client.music.getPlayer(this.guildId) : undefined;
+  }
+
+  // --- Internationalization (i18n) ---
+  t(key: string, params?: InterpolationParams, locale?: string): string {
+    const targetLocale = locale ?? this.client.i18n.resolveLocale(this);
+    return this.client.i18n.translate(targetLocale, key, params);
   }
 }

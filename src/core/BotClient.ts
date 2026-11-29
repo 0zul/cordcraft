@@ -23,6 +23,12 @@ import { MiddlewarePipeline } from '../guards/Pipeline.js';
 import type { Guard } from '../guards/types.js';
 import { ModuleLoader } from '../loader/ModuleLoader.js';
 import type { LoadResult, ModuleLoaderOptions } from '../loader/types.js';
+import { CacheManager } from '../cache/CacheManager.js';
+import type { CacheConfig } from '../cache/types.js';
+import { TaskScheduler } from '../tasks/TaskScheduler.js';
+import { I18nManager } from '../i18n/I18nManager.js';
+import type { I18nConfig } from '../i18n/types.js';
+import { HealthManager } from '../health/HealthManager.js';
 
 export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   /** Discord Gateway intents. Defaults to [Guilds, GuildVoiceStates] if omitted */
@@ -48,6 +54,10 @@ export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   duplicateCommandPolicy?: DuplicatePolicy;
   /** Music audio nodes and playback configuration (Lavalink / NodeLink) */
   music?: MusicConfig;
+  /** Optional Redis or in-memory caching and KeyValueStore configuration */
+  cache?: CacheConfig;
+  /** Built-in internationalization (i18n) configuration */
+  i18n?: I18nConfig;
 }
 
 export class BotClient extends Client {
@@ -59,6 +69,10 @@ export class BotClient extends Client {
   public readonly music: MusicManager;
   public readonly guards: MiddlewarePipeline;
   public readonly loader: ModuleLoader;
+  public readonly cache: CacheManager;
+  public readonly tasks: TaskScheduler;
+  public readonly i18n: I18nManager;
+  public readonly health: HealthManager;
   public readonly logger: ILogger;
   public readonly ownerIds: Set<string>;
   private readonly autoDeployConfig?: boolean | string;
@@ -121,6 +135,12 @@ export class BotClient extends Client {
     this.guards = new MiddlewarePipeline();
     this.loader = new ModuleLoader(this);
 
+    // 8. Initialize Cache, Tasks, i18n, and Health subsystems
+    this.cache = new CacheManager(options.cache);
+    this.tasks = new TaskScheduler(this);
+    this.i18n = new I18nManager(options.i18n);
+    this.health = new HealthManager(this);
+
     this.ownerIds = new Set(this.config.bot.ownerIds ?? []);
     this.autoDeployConfig = this.config.commands.autoDeploy;
 
@@ -180,6 +200,8 @@ export class BotClient extends Client {
     await this.database.connect();
     this.logger.info(`Database connected successfully!`);
 
+    await this.cache.connect();
+
     this.logger.info('Logging in to Discord...');
     const loggedInToken = await this.login(botToken);
     this.logger.info(`Logged in as ${this.user?.tag ?? 'Bot'}`);
@@ -229,6 +251,9 @@ export class BotClient extends Client {
    */
   async stop(): Promise<void> {
     this.logger.info('Shutting down bot...');
+    this.tasks.stopAll();
+    await this.health.closeHttpServer();
+    await this.cache.disconnect();
     this.loader.stopWatching();
     this.music.disconnectAll();
     this.destroy();
