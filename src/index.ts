@@ -1,0 +1,40 @@
+// Core & Client
+export * from './core/index.js';
+
+// Database Abstraction & Multi-Database Adapters (MongoDB, PostgreSQL, MySQL, SQLite)
+export * from './database/index.js';
+
+// Commands & Registration
+export * from './commands/index.js';
+
+// Events
+export * from './events/index.js';
+
+// Interactive Components (Buttons, Select Menus, Modals)
+export * from './components/index.js';
+
+// Helpers (Embeds, Paginator)
+export * from './helpers/index.js';
+
+// Utilities (Logger)
+export * from './utils/index.js';
+
+// Re-export common discord.js essentials for developer convenience
+export {
+  GatewayIntentBits,
+  Partials,
+  PermissionFlagsBits,
+  ApplicationCommandOptionType,
+  ButtonStyle,
+  ComponentType,
+  ChannelType,
+  ActionRowBuilder,
+  ButtonBuilder,
+  StringSelectMenuBuilder,
+  UserSelectMenuBuilder,
+  RoleSelectMenuBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  Colors,
+} from 'discord.js';
