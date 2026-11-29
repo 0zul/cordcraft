@@ -43,6 +43,18 @@ export * from './i18n/index.js';
 // Health Check & Diagnostic Probes
 export * from './health/index.js';
 
+// Observability & Prometheus Metrics
+export * from './metrics/index.js';
+
+// Sharding & Cross-Process IPC
+export * from './sharding/index.js';
+
+// Discord Mass-Action Queue
+export * from './queue/index.js';
+
+// Fluent UI DSL & Inline Component Handlers
+export * from './ui/index.js';
+
 // Re-export common discord.js essentials for developer convenience
 export {
   GatewayIntentBits,
