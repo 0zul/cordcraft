@@ -31,6 +31,7 @@ export {
   Partials,
   PermissionFlagsBits,
   ApplicationCommandOptionType,
+  ApplicationCommandType,
   ButtonStyle,
   ComponentType,
   ChannelType,
