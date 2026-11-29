@@ -38,6 +38,19 @@
 - 🩺 **Health Diagnostics & Embedded HTTP Probes**:
   - Comprehensive health metrics (`client.health.check()`): Discord gateway latency, database round-trip ping, process memory (RSS/heap), and uptime.
   - Built-in zero-dependency HTTP probe server (`node:http`) serving `/health`, `/live`, and `/ready` for Kubernetes and Docker deployments.
+- 📊 **Prometheus Metrics & Observability (`client.metrics`)**:
+  - Built-in metrics registry tracking command counts, duration histograms, gateway latency, and guild/user gauges.
+  - Zero-dependency Prometheus scrape endpoint served directly on `GET /metrics`.
+- 🔀 **Multi-Process Sharding & Cross-Process IPC (`client.sharding`)**:
+  - Cross-shard event broadcasting (`client.sharding.broadcast`) and cluster query evaluator (`broadcastEval`) across all worker shards.
+- 📬 **Discord Mass-Action Queue (`client.queue`)**:
+  - Rate-limit resilient bulk operations queue for mass role assignments, channel purges, and member sweeps with concurrency control and automatic exponential backoff.
+- 🎯 **High-Level Event Diffing & Audit Log Matcher (`client.diffEngine`)**:
+  - Synthesizes domain events like `memberRoleAdd`, `memberRoleRemove`, `memberNicknameChange`, `memberBoost`, `voiceChannelSwitch`.
+  - Race-condition tolerant `AuditLogMatcher` resolves which moderator performed a kick, ban, or channel deletion.
+- 🎨 **Fluent UI DSL & Inline Component Handlers**:
+  - Attach button and select menu click handlers inline directly inside commands with automatic TTL and use-limit cleanup.
+  - `SmartEmbed` conditional fields (`addFieldIf`) and `Markdown` text formatting utilities.
 - 🎨 **Beautiful Colored Logging with Pino**:
   - Powered by **Pino** and **`pino-pretty`** out of the box with vibrant colored levels, timestamps, tags, and structured JSON logs.
   - Custom tag namespaces and child loggers (`client.logger.child('Economy')`).
@@ -903,9 +916,100 @@ const client = new BotClient({
 });
 
 // Serves:
-// GET /health -> Full diagnostic JSON (Discord ws ping, DB latency, memory RSS/heap, uptime)
-// GET /live   -> 200 OK (Kubernetes liveness probe)
-// GET /ready  -> 200 OK when Discord WS is connected; 503 Service Unavailable otherwise
+// GET /health  -> Full diagnostic JSON (Discord ws ping, DB latency, memory RSS/heap, uptime)
+// GET /live    -> 200 OK (Kubernetes liveness probe)
+// GET /ready   -> 200 OK when Discord WS is connected; 503 Service Unavailable otherwise
+// GET /metrics -> Prometheus metrics scrape format
+```
+
+---
+
+## 🎨 Inline Component Handlers & Fluent UI DSL
+
+Attach button click and menu select callbacks inline without declaring separate component IDs:
+
+```typescript
+import { defineCommand, InlineActionRow, SmartEmbed, Markdown } from 'cordcraft';
+
+export const ConfirmCommand = defineCommand({
+  name: 'nuke',
+  description: 'Server wipe test with confirmation',
+  run: async (ctx) => {
+    const embed = SmartEmbed.warning('Dangerous Action', 'Do you wish to proceed?')
+      .addFieldIf(ctx.inGuild(), 'Server', Markdown.bold(ctx.guild!.name));
+
+    // Inline action row with auto-expiring callbacks
+    const row = InlineActionRow.buttons(
+      ctx.client,
+      {
+        label: 'Confirm',
+        style: 4, // Danger
+        authorIdOnly: ctx.user.id, // Only command author can click
+        maxUses: 1,
+        onClick: async (btnCtx) => {
+          await btnCtx.updateSuccess('Confirmed', 'Action was carried out.');
+        },
+      },
+      {
+        label: 'Cancel',
+        style: 2, // Secondary
+        authorIdOnly: ctx.user.id,
+        maxUses: 1,
+        onClick: async (btnCtx) => {
+          await btnCtx.updateInfo('Cancelled', 'Action aborted.');
+        },
+      }
+    );
+
+    await ctx.reply({ embeds: [embed], components: [row] });
+  },
+});
+```
+
+---
+
+## 📬 Discord Mass-Action Queue
+
+Execute bulk actions with concurrency limits and automatic rate-limit backoff:
+
+```typescript
+import { MassActionQueue } from 'cordcraft';
+
+const queue = new MassActionQueue({
+  concurrency: 2,          // Max 2 concurrent REST operations
+  delayBetweenTasksMs: 75,  // Pacing delay to avoid burst limits
+  maxRetries: 3,           // Exponential backoff on HTTP 429
+});
+
+queue.on('progress', (p) => {
+  console.log(`Processed: ${p.completed}/${p.total} (${p.percentage}%)`);
+});
+
+// Enqueue bulk tasks
+await queue.addAll(guildMembers, async (member) => {
+  await member.roles.add(vipRoleId);
+});
+```
+
+---
+
+## 🎯 High-Level Events & Audit Log Matcher
+
+```typescript
+// Refined high-level events out of the box
+client.diffEngine.on('memberRoleAdd', (member, role) => {
+  client.logger.info(`${member.user.tag} received role "${role.name}"`);
+});
+
+client.diffEngine.on('voiceChannelSwitch', (member, oldChan, newChan) => {
+  client.logger.info(`${member.user.tag} moved to #${newChan.name}`);
+});
+
+// Asynchronous audit log executor resolution
+client.on('guildBanAdd', async (ban) => {
+  const entry = await client.auditLogs.findExecutor(ban.guild, 22, ban.user.id);
+  client.logger.warn(`${ban.user.tag} was banned by ${entry?.executor?.tag ?? 'Unknown'}`);
+});
 ```
 
 ---

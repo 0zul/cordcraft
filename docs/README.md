@@ -48,3 +48,18 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 
 ### 🩺 Health Checks & Diagnostics
 - [Health Diagnostics & HTTP Probes](./health/health-checks.md) — Gateway status, DB latency, process memory stats, and zero-dependency HTTP server (`/health`, `/live`, `/ready`) for Kubernetes/Docker.
+
+### 📊 Observability & Metrics
+- [Prometheus Metrics](./metrics/prometheus-metrics.md) — Predefined bot counters, histograms, gauges, custom metrics registry, and Prometheus `/metrics` scrape endpoint.
+
+### 🔀 Sharding & Cross-Process IPC
+- [Sharding & IPC](./sharding/sharding-and-ipc.md) — Cross-shard event broadcasting (`client.sharding.broadcast`), cluster query aggregation (`broadcastEval`), and master coordinator routing.
+
+### 📬 Rate-Limit Resilient Queue
+- [Mass-Action Queue](./queue/mass-action-queue.md) — Concurrency control, delay pacing, automatic backoff on HTTP 429, and progress event tracking for bulk operations.
+
+### 🎯 High-Level Events & Moderation Audit Logs
+- [Event Diffing & Audit Logs](./events/high-level-events-and-audit-logs.md) — Synthesized events (`memberRoleAdd`, `voiceChannelSwitch`, `memberBoost`), plus race-condition tolerant `AuditLogMatcher`.
+
+### 🎨 Fluent UI DSL & Inline Components
+- [Fluent UI & Inline Components](./ui/fluent-ui-and-inline-components.md) — `SmartEmbed` conditional fields, markdown formatting helpers, and inline button/select callbacks with automatic TTL and use-limit cleanup.
