@@ -10,6 +10,16 @@ import {
   NsfwOnly,
   HasRoles,
   RateLimit,
+  GuildOnly,
+  DmOnly,
+  OwnerOnly,
+  AllowedChannels,
+  DisallowedChannels,
+  HigherRoleThanTarget,
+  BotNotTarget,
+  SelfNotTarget,
+  AccountAge,
+  MusicPlaying,
 } from '../guards/builtin.js';
 import { defineCommand } from '../commands/types.js';
 import { CommandBuilder } from '../commands/CommandBuilder.js';
@@ -143,6 +153,107 @@ describe('Middleware & Precondition Pipeline (Guards)', () => {
     assert.strictEqual(await rateLimiter.run(fakeCtx, async () => {}), true);
     // 3rd call within window should be rejected
     assert.strictEqual(await rateLimiter.run(fakeCtx, async () => {}), false);
+  });
+
+  test('Built-in Guards: GuildOnly and DmOnly enforce execution context', async () => {
+    const fakeGuildCtx = { guildId: '123', replyError: async () => {} };
+    const fakeDmCtx = { guildId: null, interaction: { inGuild: () => false }, replyError: async () => {} };
+
+    assert.strictEqual(await GuildOnly.run(fakeGuildCtx, async () => {}), true);
+    assert.strictEqual(await GuildOnly.run(fakeDmCtx, async () => {}), false);
+
+    assert.strictEqual(await DmOnly.run(fakeDmCtx, async () => {}), true);
+    assert.strictEqual(await DmOnly.run(fakeGuildCtx, async () => {}), false);
+  });
+
+  test('Built-in Guards: OwnerOnly verifies bot owner status', async () => {
+    const fakeOwnerCtx = {
+      userId: 'owner1',
+      client: { isOwner: (id: string) => id === 'owner1' },
+      replyError: async () => {},
+    };
+    const fakeRegularCtx = {
+      userId: 'user2',
+      client: { isOwner: (id: string) => id === 'owner1' },
+      replyError: async () => {},
+    };
+
+    assert.strictEqual(await OwnerOnly.run(fakeOwnerCtx, async () => {}), true);
+    assert.strictEqual(await OwnerOnly.run(fakeRegularCtx, async () => {}), false);
+  });
+
+  test('Built-in Guards: AllowedChannels and DisallowedChannels', async () => {
+    const whitelist = AllowedChannels(['chan-1', 'chan-2']);
+    const blacklist = DisallowedChannels(['blocked-1']);
+
+    assert.strictEqual(await whitelist.run({ channelId: 'chan-1', replyError: async () => {} }, async () => {}), true);
+    assert.strictEqual(await whitelist.run({ channelId: 'chan-3', replyError: async () => {} }, async () => {}), false);
+
+    assert.strictEqual(await blacklist.run({ channelId: 'blocked-1', replyError: async () => {} }, async () => {}), false);
+    assert.strictEqual(await blacklist.run({ channelId: 'allowed-1', replyError: async () => {} }, async () => {}), true);
+  });
+
+  test('Built-in Guards: BotNotTarget and SelfNotTarget', async () => {
+    const noBots = BotNotTarget();
+    const noSelf = SelfNotTarget();
+
+    const botTarget = { getUser: () => ({ id: '99', bot: true }), replyError: async () => {} };
+    const humanTarget = { getUser: () => ({ id: '88', bot: false }), replyError: async () => {} };
+
+    assert.strictEqual(await noBots.run(botTarget, async () => {}), false);
+    assert.strictEqual(await noBots.run(humanTarget, async () => {}), true);
+
+    const selfTarget = { userId: '111', getUser: () => ({ id: '111' }), replyError: async () => {} };
+    const otherTarget = { userId: '111', getUser: () => ({ id: '222' }), replyError: async () => {} };
+
+    assert.strictEqual(await noSelf.run(selfTarget, async () => {}), false);
+    assert.strictEqual(await noSelf.run(otherTarget, async () => {}), true);
+  });
+
+  test('Built-in Guards: HigherRoleThanTarget enforces role hierarchy', async () => {
+    const hierarchyGuard = HigherRoleThanTarget();
+
+    // Mod (pos 10), Target (pos 5), Bot (pos 15) -> Allowed
+    const validMod = {
+      member: { id: 'mod', roles: { highest: { position: 10 } } },
+      targetMember: { id: 'target', roles: { highest: { position: 5 } } },
+      guild: { ownerId: 'owner', members: { me: { roles: { highest: { position: 15 } } } } },
+      replyError: async () => {},
+    };
+    assert.strictEqual(await hierarchyGuard.run(validMod, async () => {}), true);
+
+    // Mod (pos 5), Target (pos 10) -> Rejected
+    const weakMod = {
+      ...validMod,
+      member: { id: 'mod', roles: { highest: { position: 5 } } },
+      targetMember: { id: 'target', roles: { highest: { position: 10 } } },
+    };
+    assert.strictEqual(await hierarchyGuard.run(weakMod, async () => {}), false);
+  });
+
+  test('Built-in Guards: AccountAge checks account creation date', async () => {
+    const ageGuard = AccountAge(86400); // 1 day
+    const oldAccount = { user: { createdTimestamp: Date.now() - 172800 * 1000 }, replyError: async () => {} };
+    const newAccount = { user: { createdTimestamp: Date.now() - 3600 * 1000 }, replyError: async () => {} };
+
+    assert.strictEqual(await ageGuard.run(oldAccount, async () => {}), true);
+    assert.strictEqual(await ageGuard.run(newAccount, async () => {}), false);
+  });
+
+  test('Built-in Guards: MusicPlaying verifies active audio playback', async () => {
+    const activePlayback = {
+      guildId: '123',
+      client: { music: { getPlayer: () => ({ playing: true }) } },
+      replyError: async () => {},
+    };
+    const idlePlayback = {
+      guildId: '123',
+      client: { music: { getPlayer: () => ({ playing: false }) } },
+      replyError: async () => {},
+    };
+
+    assert.strictEqual(await MusicPlaying.run(activePlayback, async () => {}), true);
+    assert.strictEqual(await MusicPlaying.run(idlePlayback, async () => {}), false);
   });
 
   test('Command & Subcommand Guards: executes guards during command dispatch', async () => {
