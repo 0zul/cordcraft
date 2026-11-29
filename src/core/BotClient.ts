@@ -19,6 +19,10 @@ import { resolveConfig } from '../config/ConfigManager.js';
 import type { AppConfig, DeepPartial } from '../config/types.js';
 import { MusicManager } from '../music/MusicManager.js';
 import type { MusicConfig } from '../music/types.js';
+import { MiddlewarePipeline } from '../guards/Pipeline.js';
+import type { Guard } from '../guards/types.js';
+import { ModuleLoader } from '../loader/ModuleLoader.js';
+import type { LoadResult, ModuleLoaderOptions } from '../loader/types.js';
 
 export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   /** Discord Gateway intents. Defaults to [Guilds, GuildVoiceStates] if omitted */
@@ -53,6 +57,8 @@ export class BotClient extends Client {
   public readonly events: EventManager;
   public readonly components: ComponentManager;
   public readonly music: MusicManager;
+  public readonly guards: MiddlewarePipeline;
+  public readonly loader: ModuleLoader;
   public readonly logger: ILogger;
   public readonly ownerIds: Set<string>;
   private readonly autoDeployConfig?: boolean | string;
@@ -110,6 +116,10 @@ export class BotClient extends Client {
 
     // 6. Initialize Lavalink / NodeLink Music Manager
     this.music = new MusicManager(this, this.config.music);
+
+    // 7. Initialize Middleware Guards Pipeline & Module Loader
+    this.guards = new MiddlewarePipeline();
+    this.loader = new ModuleLoader(this);
 
     this.ownerIds = new Set(this.config.bot.ownerIds ?? []);
     this.autoDeployConfig = this.config.commands.autoDeploy;
@@ -192,6 +202,22 @@ export class BotClient extends Client {
   }
 
   /**
+   * Register one or more global middleware guards.
+   * Runs before every interaction (commands, context menus, etc.).
+   */
+  use(...guards: Guard[]): this {
+    this.guards.use(...guards);
+    return this;
+  }
+
+  /**
+   * Automatically load commands, events, and components from filesystem directories.
+   */
+  async loadModules(options: ModuleLoaderOptions): Promise<LoadResult> {
+    return this.loader.load(options);
+  }
+
+  /**
    * Clears slash commands for a guild or globally.
    */
   async clearCommands(guildId?: string): Promise<void> {
@@ -199,10 +225,11 @@ export class BotClient extends Client {
   }
 
   /**
-   * Gracefully stops the bot, leaves voice channels, and disconnects from database.
+   * Gracefully stops the bot, leaves voice channels, stops file watchers, and disconnects from database.
    */
   async stop(): Promise<void> {
     this.logger.info('Shutting down bot...');
+    this.loader.stopWatching();
     this.music.disconnectAll();
     this.destroy();
     if (this.database.isConnected()) {
