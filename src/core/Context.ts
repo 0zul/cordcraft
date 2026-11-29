@@ -62,11 +62,11 @@ export class CommandContext {
 
   // --- Subcommand Helpers ---
   get subcommand(): string | null {
-    return this.interaction.options.getSubcommand(false);
+    return this.interaction.options?.getSubcommand?.(false) ?? null;
   }
 
   get subcommandGroup(): string | null {
-    return this.interaction.options.getSubcommandGroup(false);
+    return this.interaction.options?.getSubcommandGroup?.(false) ?? null;
   }
 
   isSubcommand(name: string, group?: string): boolean {
