@@ -510,13 +510,40 @@ export const PremiumCommand = defineCommand({
 });
 ```
 
-### Built-in Guards:
-- `InVoiceChannel`: Verifies user is in a voice channel.
-- `BotInVoiceChannel`: Verifies the bot is in a voice channel.
+### Built-in Guards Library:
+CordCraft comes with a comprehensive suite of pre-built guards for every common Discord bot requirement:
+
+#### 📍 Channels & Execution Context
+- `GuildOnly`: Ensures command runs inside a server (blocks DMs).
+- `DmOnly`: Ensures command runs in Direct Messages (blocks servers).
+- `NsfwOnly`: Restricts command to Age-Restricted (NSFW) channels.
+- `ChannelTypeOnly(types)`: Restricts command to specific channel types (`GuildText`, `GuildVoice`, `AnnouncementThread`, etc.).
+- `AllowedChannels(channelIds)`: Whitelists specific channel IDs (e.g. only in `#bot-commands`).
+- `DisallowedChannels(channelIds)`: Blacklists specific channel IDs (e.g. disabled in `#general`).
+
+#### 🛡️ Permissions, Roles & Hierarchy
+- `OwnerOnly`: Restricts command exclusively to bot owners/superusers.
+- `RequireUserPermissions(permissions)`: Verifies invoking user has specific permissions with clean error formatting.
+- `RequireBotPermissions(permissions)`: Verifies the bot has required permissions in the channel.
+- `HasRoles(roleIds, 'any' | 'all')`: Restricts command to members possessing specific roles.
+- `HigherRoleThanTarget(optionName?)`: Moderation hierarchy guard! Ensures the moderator's highest role is strictly higher than the target member, and the bot's role is also higher.
+
+#### 👤 User & Target Validation
+- `BotNotTarget(optionName?)`: Prevents commands (rob, marry, warn, ban) from targeting bot accounts.
+- `SelfNotTarget(optionName?)`: Prevents users from targeting themselves.
+- `AccountAge(minAgeSeconds)`: Anti-alt & anti-raid guard! Enforces minimum Discord account age.
+- `ServerMemberAge(minJoinSeconds)`: Enforces minimum time a member has been in the server.
+
+#### 🎵 Audio & Voice Engine
+- `InVoiceChannel`: Verifies user is currently in a voice channel.
+- `BotInVoiceChannel`: Verifies the bot is currently in a voice channel.
 - `SameVoiceChannel`: Verifies user and bot are in the same voice channel.
-- `NsfwOnly`: Restricts command to age-restricted (NSFW) channels.
-- `HasRoles(roleIds, 'any' | 'all')`: Restricts command to members with specific Discord roles.
-- `RateLimit({ max, windowSec, key?, message? })`: Sliding window token bucket rate limiter per user/guild.
+- `MusicPlaying`: Ensures audio is actively playing in the server.
+- `MusicPaused`: Ensures the music player is currently paused.
+- `MusicQueueNotEmpty`: Ensures there is at least one track in the music queue.
+
+#### ⏱️ Rate Limiting
+- `RateLimit({ max, windowSec, key?, message? })`: In-memory sliding window rate limiter per user/guild.
 
 ---
 
