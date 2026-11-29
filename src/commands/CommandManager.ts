@@ -517,11 +517,18 @@ export class CommandManager {
     }
 
     // Execute command with error catching
+    const startTime = Date.now();
     try {
       if (command.run) {
         await command.run(ctx);
       }
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'success' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
     } catch (error) {
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'error' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
       this.client.logger.error(`Error executing command "/${command.name}":`, error);
       const errorMessage = 'An unexpected error occurred while running this command.';
       if (interaction.deferred || interaction.replied) {
