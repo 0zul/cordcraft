@@ -14,6 +14,46 @@ export function defineGuard<TContext = any>(
   };
 }
 
+export type DynamicIdResolvable =
+  | string
+  | string[]
+  | ((ctx: any) => Promise<string | string[] | null | undefined> | string | string[] | null | undefined)
+  | { store: string; key?: string | ((ctx: any) => string) };
+
+/**
+ * Resolves static IDs, dynamic functions (database queries), or KeyValueStore configurations into an array of IDs.
+ */
+async function resolveIds(resolvable: DynamicIdResolvable, ctx: any): Promise<string[]> {
+  if (typeof resolvable === 'function') {
+    const res = await resolvable(ctx);
+    if (!res) return [];
+    return Array.isArray(res) ? res.map(String) : [String(res)];
+  }
+
+  if (typeof resolvable === 'object' && !Array.isArray(resolvable)) {
+    const storeName = resolvable.store;
+    const key =
+      typeof resolvable.key === 'function'
+        ? resolvable.key(ctx)
+        : (resolvable.key ?? ctx.guildId ?? ctx.guild?.id ?? 'global');
+
+    if (ctx.client?.database) {
+      const store = ctx.client.database.getKeyValueStore(storeName);
+      const val = await store.get(key);
+      if (!val) return [];
+      if (Array.isArray(val)) return val.map(String);
+      if (typeof val === 'string') return [val];
+      if (typeof val === 'object') {
+        const arr = Object.values(val).find(Array.isArray);
+        if (arr) return (arr as any[]).map(String);
+      }
+    }
+    return [];
+  }
+
+  return Array.isArray(resolvable) ? resolvable.map(String) : [String(resolvable)];
+}
+
 // ==========================================
 // 1. Channel & Context Guards
 // ==========================================
@@ -96,12 +136,26 @@ export function ChannelTypeOnly(types: ChannelType | ChannelType[]) {
 
 /**
  * Allows command execution only in specific whitelisted channel IDs.
+ * Accepts static IDs, an async database resolver function, or a KeyValueStore configuration.
+ *
+ * @param channelIds Static ID(s), resolver function `async (ctx) => string[]`, or `{ store: string, key?: string }`
+ * @param options.allowIfUnset If true (default), allows all channels when no restrictions are returned from DB
  */
-export function AllowedChannels(channelIds: string | string[]) {
-  const allowed = new Set(Array.isArray(channelIds) ? channelIds : [channelIds]);
+export function AllowedChannels(
+  channelIds: DynamicIdResolvable,
+  options?: { allowIfUnset?: boolean },
+) {
+  const allowIfUnset = options?.allowIfUnset ?? true;
 
   return defineGuard(async (ctx: any) => {
+    const resolved = await resolveIds(channelIds, ctx);
+    if (resolved.length === 0) {
+      return allowIfUnset;
+    }
+
     const channelId = ctx.channelId ?? ctx.channel?.id;
+    const allowed = new Set(resolved);
+
     if (!channelId || !allowed.has(channelId)) {
       if (typeof ctx.replyError === 'function') {
         const mentions = Array.from(allowed)
@@ -121,12 +175,16 @@ export function AllowedChannels(channelIds: string | string[]) {
 
 /**
  * Disallows command execution in specific blacklisted channel IDs.
+ * Accepts static IDs, an async database resolver function, or a KeyValueStore configuration.
  */
-export function DisallowedChannels(channelIds: string | string[]) {
-  const blocked = new Set(Array.isArray(channelIds) ? channelIds : [channelIds]);
-
+export function DisallowedChannels(channelIds: DynamicIdResolvable) {
   return defineGuard(async (ctx: any) => {
+    const resolved = await resolveIds(channelIds, ctx);
+    if (resolved.length === 0) return true;
+
     const channelId = ctx.channelId ?? ctx.channel?.id;
+    const blocked = new Set(resolved);
+
     if (channelId && blocked.has(channelId)) {
       if (typeof ctx.replyError === 'function') {
         await ctx.replyError(
@@ -212,11 +270,19 @@ export function RequireBotPermissions(permissions: PermissionResolvable[]) {
 
 /**
  * Restricts command execution to members who possess specific Discord roles.
+ * Accepts static role IDs, an async database resolver function, or a KeyValueStore configuration.
+ *
+ * @param roleIds Static role ID(s), resolver function `async (ctx) => string[]`, or `{ store: string, key?: string }`
+ * @param mode 'any' (user must have at least one) | 'all' (user must have all)
  */
-export function HasRoles(roleIds: string | string[], mode: 'any' | 'all' = 'any') {
-  const required = Array.isArray(roleIds) ? roleIds : [roleIds];
-
+export function HasRoles(
+  roleIds: DynamicIdResolvable,
+  mode: 'any' | 'all' = 'any',
+) {
   return defineGuard(async (ctx: any) => {
+    const required = await resolveIds(roleIds, ctx);
+    if (required.length === 0) return true;
+
     const memberRoles = ctx.member?.roles;
     if (!memberRoles) return false;
 
@@ -237,7 +303,7 @@ export function HasRoles(roleIds: string | string[], mode: 'any' | 'all' = 'any'
       return false;
     }
     return true;
-  }, `HasRoles(${required.join(',')})`);
+  }, 'HasRoles');
 }
 
 /**
