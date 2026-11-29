@@ -125,6 +125,11 @@ export class HealthManager {
         const statusCode = health.status === 'unhealthy' ? 503 : 200;
         res.writeHead(statusCode, { 'Content-Type': 'text/plain' });
         res.end(health.status);
+      } else if (url === '/metrics') {
+        // Prometheus metrics scrape endpoint
+        const metricsText = (this.client as any)?.metrics?.toPrometheusText() ?? '';
+        res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
+        res.end(metricsText);
       } else {
         res.writeHead(404, { 'Content-Type': 'text/plain' });
         res.end('Not Found');
