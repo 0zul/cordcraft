@@ -21,6 +21,12 @@
   - **No Duplicate Commands**:
     - **Local Deduplication**: Configurable duplicate policies (`'warn'`, `'ignore'`, `'replace'`, `'throw'`) so registering the same command twice is handled safely.
     - **Smart Remote Diffing**: Compares registered commands against Discord's live REST API. If nothing has changed, it **skips deployment entirely**, saving rate limits and preventing redundant registrations!
+- 📂 **Automatic File-System Module Loader & Hot-Reloading**:
+  - Recursively discovers and registers commands, events, context menus, and interactive components from directories.
+  - Built-in file watcher (`watch: true`) with smart debounce for instant hot-reloading in development without restarting the bot!
+- 🛡️ **Extensible Middleware & Precondition Pipeline (Guards)**:
+  - Global middlewares (`client.use(...)`) and command/subcommand guards (`guards: [InVoiceChannel, HasRoles(...), RateLimit(...)]`).
+  - Precondition guards, Koa/Express-style chained middlewares, custom failure responses, and error containment.
 - 🎨 **Beautiful Colored Logging with Pino**:
   - Powered by **Pino** and **`pino-pretty`** out of the box with vibrant colored levels, timestamps, tags, and structured JSON logs.
   - Custom tag namespaces and child loggers (`client.logger.child('Economy')`).
@@ -417,6 +423,100 @@ export const QuoteMessageCommand = defineMessageCommand({
   },
 });
 ```
+
+---
+
+## 📂 Automatic File-System Module Loader & Hot-Reloading
+
+Stop manually importing and registering dozens of commands, events, and buttons! `client.loadModules` scans your project folders, automatically identifies definitions, and registers them into CordCraft.
+
+```typescript
+await client.loadModules({
+  commandsDir: './src/commands',       // Recursively loads slash and context menu commands
+  eventsDir: './src/events',           // Recursively loads event listeners
+  componentsDir: './src/components',   // Recursively loads buttons, select menus, and modals
+  watch: process.env.NODE_ENV === 'development', // 🔄 Hot-reloads files on save without restarting!
+});
+```
+
+### Hot-Reloading in Development
+When `watch: true` is enabled:
+- CordCraft monitors module directories using debounced file watchers.
+- When you edit and save a file, it unregisters previous handlers, busts the ESM/CJS module cache, and re-registers updated definitions in memory instantly.
+- When a file is deleted, its commands or components are cleanly detached.
+
+---
+
+## 🛡️ Middleware & Precondition Pipeline (Guards)
+
+CordCraft provides an extensible middleware and guard pipeline that intercepts commands, context menus, and interactions before your command logic executes.
+
+### 1. Global Middleware (`client.use`)
+Run logic across every interaction (e.g. logging, maintenance mode, global blacklist):
+```typescript
+client.use(async (ctx, next) => {
+  // Check global maintenance mode
+  const isMaintenance = await client.database.getKeyValueStore('settings').get('maintenance');
+  if (isMaintenance && !client.isOwner(ctx.userId)) {
+    return ctx.replyWarning('Maintenance', 'The bot is undergoing scheduled maintenance.');
+  }
+
+  // Continue to next guard or command
+  await next();
+});
+```
+
+### 2. Command & Subcommand Guards
+Attach reusable guards to commands, subcommands, or context menus:
+```typescript
+import {
+  defineCommand,
+  defineGuard,
+  InVoiceChannel,
+  SameVoiceChannel,
+  HasRoles,
+  RateLimit,
+} from 'cordcraft';
+
+// Custom Guard
+export const HasVoted = defineGuard(async (ctx) => {
+  const voted = await checkTopGgVote(ctx.user.id);
+  if (!voted) {
+    await ctx.replyError('Vote Required', 'You must vote for the bot on top.gg to use this reward!');
+    return false; // Halts command execution
+  }
+  return true;
+}, 'HasVoted');
+
+export const PlayCommand = defineCommand({
+  name: 'play',
+  description: 'Play a music track',
+  guards: [InVoiceChannel, SameVoiceChannel], // 👈 Pre-packaged voice checks
+  run: async (ctx) => {
+    // Guaranteed that user is in the same voice channel!
+  },
+});
+
+export const PremiumCommand = defineCommand({
+  name: 'daily-premium',
+  description: 'Claim daily premium tokens',
+  guards: [
+    HasRoles('PREMIUM_ROLE_ID'),
+    RateLimit({ max: 1, windowSec: 86400, message: 'You can only claim this once every 24 hours.' }),
+  ],
+  run: async (ctx) => {
+    await ctx.replySuccess('Claimed!', 'Here are your premium tokens.');
+  },
+});
+```
+
+### Built-in Guards:
+- `InVoiceChannel`: Verifies user is in a voice channel.
+- `BotInVoiceChannel`: Verifies the bot is in a voice channel.
+- `SameVoiceChannel`: Verifies user and bot are in the same voice channel.
+- `NsfwOnly`: Restricts command to age-restricted (NSFW) channels.
+- `HasRoles(roleIds, 'any' | 'all')`: Restricts command to members with specific Discord roles.
+- `RateLimit({ max, windowSec, key?, message? })`: Sliding window token bucket rate limiter per user/guild.
 
 ---
 
