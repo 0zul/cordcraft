@@ -1,4 +1,5 @@
 import {
+  ApplicationCommandType,
   Collection,
   REST,
   Routes,
@@ -6,10 +7,21 @@ import {
   type AutocompleteInteraction,
   type ApplicationCommandDataResolvable,
   type ApplicationCommandOptionData,
+  type ContextMenuCommandInteraction,
 } from 'discord.js';
 import type { BotClient } from '../core/BotClient.js';
-import { AutocompleteContext, CommandContext } from '../core/Context.js';
-import type { SlashCommandDefinition } from './types.js';
+import {
+  AutocompleteContext,
+  CommandContext,
+  MessageCommandContext,
+  UserCommandContext,
+} from '../core/Context.js';
+import type {
+  AnyCommandDefinition,
+  MessageCommandDefinition,
+  SlashCommandDefinition,
+  UserCommandDefinition,
+} from './types.js';
 
 export type DuplicatePolicy = 'warn' | 'ignore' | 'replace' | 'throw';
 
@@ -81,19 +93,31 @@ function areOptionsEqual(
   return true;
 }
 
-function isCommandEqual(local: SlashCommandDefinition, remote: any): boolean {
+function isCommandEqual(local: AnyCommandDefinition, remote: any): boolean {
+  const localType = local.type ?? ApplicationCommandType.ChatInput;
+  const remoteType = remote.type ?? ApplicationCommandType.ChatInput;
+
+  if (localType !== remoteType) return false;
   if (local.name !== remote.name) return false;
-  if (local.description !== remote.description) return false;
 
   const localDmPermission = !local.guildOnly;
   const remoteDmPermission = remote.dm_permission ?? true;
   if (localDmPermission !== remoteDmPermission) return false;
 
-  return areOptionsEqual(local.options, remote.options);
+  if (localType === ApplicationCommandType.ChatInput) {
+    const slash = local as SlashCommandDefinition;
+    if (slash.description !== remote.description) return false;
+    return areOptionsEqual(slash.options, remote.options);
+  }
+
+  // Context menu commands (User / Message) do not have description or options
+  return true;
 }
 
 export class CommandManager {
   private commands = new Collection<string, SlashCommandDefinition>();
+  private userCommands = new Collection<string, UserCommandDefinition>();
+  private messageCommands = new Collection<string, MessageCommandDefinition>();
   private cooldowns = new Collection<string, Collection<string, number>>();
   private defaultDuplicatePolicy: DuplicatePolicy = 'warn';
 
@@ -108,10 +132,19 @@ export class CommandManager {
   }
 
   /**
-   * Register a single slash command.
-   * Prevents accidental duplicate registration according to the configured duplicatePolicy.
+   * Register any command (Slash Command, User Context Menu, or Message Context Menu).
    */
-  register(command: SlashCommandDefinition, options?: RegisterOptions): this {
+  register(command: AnyCommandDefinition, options?: RegisterOptions): this {
+    const type = command.type ?? ApplicationCommandType.ChatInput;
+
+    if (type === ApplicationCommandType.User) {
+      return this.registerUserCommand(command as UserCommandDefinition, options);
+    }
+
+    if (type === ApplicationCommandType.Message) {
+      return this.registerMessageCommand(command as MessageCommandDefinition, options);
+    }
+
     const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
 
     if (this.commands.has(command.name)) {
@@ -133,14 +166,68 @@ export class CommandManager {
       }
     }
 
-    this.commands.set(command.name, command);
+    this.commands.set(command.name, command as SlashCommandDefinition);
     return this;
   }
 
   /**
-   * Register multiple slash commands.
+   * Register a User Context Menu command.
    */
-  registerMany(commands: SlashCommandDefinition[], options?: RegisterOptions): this {
+  registerUserCommand(command: UserCommandDefinition, options?: RegisterOptions): this {
+    const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
+
+    if (this.userCommands.has(command.name)) {
+      switch (policy) {
+        case 'ignore':
+          return this;
+        case 'warn':
+          this.client.logger.warn(
+            `Duplicate User command "${command.name}" detected. Keeping original registration.`,
+          );
+          return this;
+        case 'throw':
+          throw new Error(`Duplicate User command registered: "${command.name}".`);
+        case 'replace':
+          this.client.logger.debug(`Replacing User command "${command.name}"`);
+          break;
+      }
+    }
+
+    this.userCommands.set(command.name, command);
+    return this;
+  }
+
+  /**
+   * Register a Message Context Menu command.
+   */
+  registerMessageCommand(command: MessageCommandDefinition, options?: RegisterOptions): this {
+    const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
+
+    if (this.messageCommands.has(command.name)) {
+      switch (policy) {
+        case 'ignore':
+          return this;
+        case 'warn':
+          this.client.logger.warn(
+            `Duplicate Message command "${command.name}" detected. Keeping original registration.`,
+          );
+          return this;
+        case 'throw':
+          throw new Error(`Duplicate Message command registered: "${command.name}".`);
+        case 'replace':
+          this.client.logger.debug(`Replacing Message command "${command.name}"`);
+          break;
+      }
+    }
+
+    this.messageCommands.set(command.name, command);
+    return this;
+  }
+
+  /**
+   * Register multiple commands (Slash, User, or Message).
+   */
+  registerMany(commands: AnyCommandDefinition[], options?: RegisterOptions): this {
     for (const cmd of commands) {
       this.register(cmd, options);
     }
@@ -151,24 +238,47 @@ export class CommandManager {
     return this.commands.get(name);
   }
 
+  getUserCommand(name: string): UserCommandDefinition | undefined {
+    return this.userCommands.get(name);
+  }
+
+  getMessageCommand(name: string): MessageCommandDefinition | undefined {
+    return this.messageCommands.get(name);
+  }
+
   getAll(): SlashCommandDefinition[] {
     return Array.from(this.commands.values());
   }
 
+  getAllUserCommands(): UserCommandDefinition[] {
+    return Array.from(this.userCommands.values());
+  }
+
+  getAllMessageCommands(): MessageCommandDefinition[] {
+    return Array.from(this.messageCommands.values());
+  }
+
+  getAllDefinitions(): AnyCommandDefinition[] {
+    return [
+      ...Array.from(this.commands.values()),
+      ...Array.from(this.userCommands.values()),
+      ...Array.from(this.messageCommands.values()),
+    ];
+  }
+
   has(name: string): boolean {
-    return this.commands.has(name);
+    return this.commands.has(name) || this.userCommands.has(name) || this.messageCommands.has(name);
   }
 
   /**
-   * Intelligently deploys registered slash commands to Discord REST API.
-   * 
+   * Intelligently deploys registered slash and context menu commands to Discord REST API.
    * Compares local commands with already deployed remote commands. If no changes are detected,
    * it skips the deployment to prevent duplicate registrations and Discord API rate limits!
    */
   async deploy(guildId?: string, options: DeployOptions = {}): Promise<DeployResult> {
     const token = this.client.token;
     if (!token) {
-      throw new Error('Bot token is required to deploy slash commands.');
+      throw new Error('Bot token is required to deploy commands.');
     }
 
     const rest = new REST({ version: '10' }).setToken(token);
@@ -189,15 +299,21 @@ export class CommandManager {
       );
     }
 
-    const localCommands = this.getAll();
-    const remoteByName = new Map(remoteCommands.map((c) => [c.name, c]));
+    const localCommands = this.getAllDefinitions();
+    // Unique key: `${type ?? 1}:${name}`
+    const remoteByKey = new Map(
+      remoteCommands.map((c) => [`${c.type ?? ApplicationCommandType.ChatInput}:${c.name}`, c]),
+    );
 
     let newCount = 0;
     let updatedCount = 0;
     let hasChanges = false;
 
     for (const local of localCommands) {
-      const remote = remoteByName.get(local.name);
+      const type = local.type ?? ApplicationCommandType.ChatInput;
+      const key = `${type}:${local.name}`;
+      const remote = remoteByKey.get(key);
+
       if (!remote) {
         newCount++;
         hasChanges = true;
@@ -207,10 +323,13 @@ export class CommandManager {
       }
     }
 
-    const localNames = new Set(localCommands.map((c) => c.name));
+    const localKeys = new Set(
+      localCommands.map((c) => `${c.type ?? ApplicationCommandType.ChatInput}:${c.name}`),
+    );
     let deletedCount = 0;
     for (const remote of remoteCommands) {
-      if (!localNames.has(remote.name)) {
+      const key = `${remote.type ?? ApplicationCommandType.ChatInput}:${remote.name}`;
+      if (!localKeys.has(key)) {
         deletedCount++;
         hasChanges = true;
       }
@@ -234,17 +353,30 @@ export class CommandManager {
       `[Commands] Syncing ${localCommands.length} commands to Discord (${scope}) [${newCount} new, ${updatedCount} updated, ${deletedCount} removed]...`,
     );
 
-    const body: ApplicationCommandDataResolvable[] = localCommands.map((cmd) => ({
-      name: cmd.name,
-      description: cmd.description,
-      options: cmd.options,
-      dmPermission: !cmd.guildOnly,
-    }));
+    const body: ApplicationCommandDataResolvable[] = localCommands.map((cmd) => {
+      const type = cmd.type ?? ApplicationCommandType.ChatInput;
+      if (type === ApplicationCommandType.User || type === ApplicationCommandType.Message) {
+        return {
+          type,
+          name: cmd.name,
+          dmPermission: !cmd.guildOnly,
+        };
+      }
+
+      const slash = cmd as SlashCommandDefinition;
+      return {
+        type: ApplicationCommandType.ChatInput,
+        name: slash.name,
+        description: slash.description,
+        options: slash.options,
+        dmPermission: !slash.guildOnly,
+      };
+    });
 
     await rest.put(route, { body });
 
     this.client.logger.info(
-      `[Commands] Successfully synchronized ${localCommands.length} slash commands with Discord!`,
+      `[Commands] Successfully synchronized ${localCommands.length} commands with Discord!`,
     );
 
     return {
@@ -259,7 +391,6 @@ export class CommandManager {
 
   /**
    * Deletes all commands deployed to a specific guild or globally.
-   * Useful when clearing duplicate commands from testing guilds.
    */
   async clear(guildId?: string): Promise<void> {
     const token = this.client.token;
@@ -273,12 +404,35 @@ export class CommandManager {
       : Routes.applicationCommands(clientId);
 
     await rest.put(route, { body: [] });
-    this.client.logger.info(`[Commands] Cleared all slash commands for ${guildId ? `guild ${guildId}` : 'global'}.`);
+    this.client.logger.info(`[Commands] Cleared all commands for ${guildId ? `guild ${guildId}` : 'global'}.`);
   }
 
   private async fetchClientId(rest: REST): Promise<string> {
     const current = (await rest.get(Routes.oauth2CurrentApplication())) as { id: string };
     return current.id;
+  }
+
+  private checkCooldown(commandName: string, userId: string, cooldownSec?: number): number | null {
+    if (!cooldownSec || cooldownSec <= 0) return null;
+
+    if (!this.cooldowns.has(commandName)) {
+      this.cooldowns.set(commandName, new Collection());
+    }
+
+    const now = Date.now();
+    const timestamps = this.cooldowns.get(commandName)!;
+    const cooldownAmount = cooldownSec * 1000;
+
+    if (timestamps.has(userId)) {
+      const expirationTime = timestamps.get(userId)! + cooldownAmount;
+      if (now < expirationTime) {
+        return (expirationTime - now) / 1000;
+      }
+    }
+
+    timestamps.set(userId, now);
+    setTimeout(() => timestamps.delete(userId), cooldownAmount);
+    return null;
   }
 
   async handleInteraction(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -327,35 +481,21 @@ export class CommandManager {
     }
 
     // 5. Cooldown check
-    if (command.cooldown && command.cooldown > 0) {
-      if (!this.cooldowns.has(command.name)) {
-        this.cooldowns.set(command.name, new Collection());
-      }
-
-      const now = Date.now();
-      const timestamps = this.cooldowns.get(command.name)!;
-      const cooldownAmount = command.cooldown * 1000;
-
-      if (timestamps.has(interaction.user.id)) {
-        const expirationTime = timestamps.get(interaction.user.id)! + cooldownAmount;
-        if (now < expirationTime) {
-          const timeLeft = ((expirationTime - now) / 1000).toFixed(1);
-          await ctx.replyWarning(
-            'Cooldown Active',
-            `Please wait **${timeLeft}s** before using \`/${command.name}\` again.`,
-            true,
-          );
-          return;
-        }
-      }
-
-      timestamps.set(interaction.user.id, now);
-      setTimeout(() => timestamps.delete(interaction.user.id), cooldownAmount);
+    const remainingCooldown = this.checkCooldown(command.name, interaction.user.id, command.cooldown);
+    if (remainingCooldown !== null) {
+      await ctx.replyWarning(
+        'Cooldown Active',
+        `Please wait **${remainingCooldown.toFixed(1)}s** before using \`/${command.name}\` again.`,
+        true,
+      );
+      return;
     }
 
     // Execute command with error catching
     try {
-      await command.run(ctx);
+      if (command.run) {
+        await command.run(ctx);
+      }
     } catch (error) {
       this.client.logger.error(`Error executing command "/${command.name}":`, error);
       const errorMessage = 'An unexpected error occurred while running this command.';
@@ -363,6 +503,100 @@ export class CommandManager {
         await ctx.replyError('Execution Error', errorMessage);
       } else {
         await ctx.replyError('Execution Error', errorMessage, true);
+      }
+    }
+  }
+
+  async handleContextMenu(interaction: ContextMenuCommandInteraction): Promise<void> {
+    if (interaction.isUserContextMenuCommand()) {
+      const command = this.userCommands.get(interaction.commandName);
+      if (!command) return;
+
+      const ctx = new UserCommandContext(this.client, interaction);
+
+      if (command.guildOnly && !interaction.inGuild()) {
+        await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+        return;
+      }
+
+      if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
+        await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
+        return;
+      }
+
+      if (command.userPermissions && command.userPermissions.length > 0 && interaction.inCachedGuild()) {
+        const missing = interaction.memberPermissions.missing(command.userPermissions);
+        if (missing.length > 0) {
+          await ctx.replyError(
+            'Missing Permissions',
+            `You require: \`${missing.join(', ')}\``,
+          );
+          return;
+        }
+      }
+
+      const remainingCooldown = this.checkCooldown(`user:${command.name}`, interaction.user.id, command.cooldown);
+      if (remainingCooldown !== null) {
+        await ctx.replyWarning(
+          'Cooldown Active',
+          `Please wait **${remainingCooldown.toFixed(1)}s** before using this again.`,
+          true,
+        );
+        return;
+      }
+
+      try {
+        await command.run(ctx);
+      } catch (error) {
+        this.client.logger.error(`Error in User command "${command.name}":`, error);
+        if (!interaction.replied && !interaction.deferred) {
+          await ctx.replyError('Execution Error', 'An error occurred while executing this context menu command.');
+        }
+      }
+    } else if (interaction.isMessageContextMenuCommand()) {
+      const command = this.messageCommands.get(interaction.commandName);
+      if (!command) return;
+
+      const ctx = new MessageCommandContext(this.client, interaction);
+
+      if (command.guildOnly && !interaction.inGuild()) {
+        await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+        return;
+      }
+
+      if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
+        await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
+        return;
+      }
+
+      if (command.userPermissions && command.userPermissions.length > 0 && interaction.inCachedGuild()) {
+        const missing = interaction.memberPermissions.missing(command.userPermissions);
+        if (missing.length > 0) {
+          await ctx.replyError(
+            'Missing Permissions',
+            `You require: \`${missing.join(', ')}\``,
+          );
+          return;
+        }
+      }
+
+      const remainingCooldown = this.checkCooldown(`message:${command.name}`, interaction.user.id, command.cooldown);
+      if (remainingCooldown !== null) {
+        await ctx.replyWarning(
+          'Cooldown Active',
+          `Please wait **${remainingCooldown.toFixed(1)}s** before using this again.`,
+          true,
+        );
+        return;
+      }
+
+      try {
+        await command.run(ctx);
+      } catch (error) {
+        this.client.logger.error(`Error in Message command "${command.name}":`, error);
+        if (!interaction.replied && !interaction.deferred) {
+          await ctx.replyError('Execution Error', 'An error occurred while executing this context menu command.');
+        }
       }
     }
   }
