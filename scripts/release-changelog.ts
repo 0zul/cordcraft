@@ -42,9 +42,21 @@ function getRepoInfo(): { owner: string; repo: string; url: string } {
   };
 }
 
-function getPreviousTag(): string | null {
-  const latestTag = runGit('git describe --tags --abbrev=0 2>/dev/null');
-  return latestTag || null;
+function getPreviousTag(currentVersion?: string): string | null {
+  const rawTags = runGit('git tag --sort=-creatordate');
+  if (!rawTags) return null;
+
+  const cleanVersion = currentVersion ? currentVersion.replace(/^v/, '') : null;
+  const tags = rawTags.split('\n').map((t) => t.trim()).filter(Boolean);
+
+  for (const tag of tags) {
+    const cleanTag = tag.replace(/^v/, '');
+    if (cleanTag !== cleanVersion) {
+      return tag;
+    }
+  }
+
+  return null;
 }
 
 function getInitialCommit(): string {
@@ -101,7 +113,7 @@ export function generateChangelog(options: {
 }): string {
   const repo = getRepoInfo();
   const currentVersion = options.version ?? process.env.RELEASE_VERSION ?? 'v1.0.0';
-  const previousTag = options.from ?? getPreviousTag();
+  const previousTag = options.from ?? getPreviousTag(currentVersion);
   const toRef = options.to ?? 'HEAD';
 
   const commits = getCommits(previousTag, toRef);
