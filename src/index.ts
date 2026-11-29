@@ -31,6 +31,18 @@ export * from './guards/index.js';
 // Module Loader & Hot-Reloading
 export * from './loader/index.js';
 
+// Caching & Redis Key Store
+export * from './cache/index.js';
+
+// Background Task & Cron Scheduler
+export * from './tasks/index.js';
+
+// Internationalization (i18n)
+export * from './i18n/index.js';
+
+// Health Check & Diagnostic Probes
+export * from './health/index.js';
+
 // Re-export common discord.js essentials for developer convenience
 export {
   GatewayIntentBits,
