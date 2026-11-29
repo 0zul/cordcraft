@@ -12,6 +12,7 @@ import type {
   MessageCommandContext,
   UserCommandContext,
 } from '../core/Context.js';
+import type { Guard } from '../guards/types.js';
 
 export interface SubcommandDefinition {
   /** Description of what this subcommand does */
@@ -21,6 +22,8 @@ export interface SubcommandDefinition {
     ApplicationCommandOptionData,
     ApplicationCommandSubCommandData | ApplicationCommandSubGroupData
   >[];
+  /** Specific guards / preconditions for this subcommand */
+  guards?: Guard<CommandContext>[];
   /** Subcommand execution handler */
   run: (ctx: CommandContext) => Promise<void> | void;
   /** Autocomplete handler for dynamic option suggestions */
@@ -58,6 +61,8 @@ export interface SlashCommandDefinition {
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
   botPermissions?: PermissionResolvable[];
+  /** Precondition guards and middlewares for this command */
+  guards?: Guard<CommandContext>[];
   /** The main command execution handler (optional if subcommands or groups are defined) */
   run?: (ctx: CommandContext) => Promise<void> | void;
   /** Autocomplete handler for dynamic option suggestions */
@@ -80,6 +85,8 @@ export interface UserCommandDefinition {
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
   botPermissions?: PermissionResolvable[];
+  /** Precondition guards and middlewares for this user command */
+  guards?: Guard<UserCommandContext>[];
   /** The main context menu execution handler */
   run: (ctx: UserCommandContext) => Promise<void> | void;
 }
@@ -100,6 +107,8 @@ export interface MessageCommandDefinition {
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
   botPermissions?: PermissionResolvable[];
+  /** Precondition guards and middlewares for this message command */
+  guards?: Guard<MessageCommandContext>[];
   /** The main context menu execution handler */
   run: (ctx: MessageCommandContext) => Promise<void> | void;
 }
@@ -154,12 +163,20 @@ export function defineCommand(definition: SlashCommandDefinition): SlashCommandD
 
     if (subGroup && definition.groups?.[subGroup]?.subcommands?.[subName ?? '']) {
       const handler = definition.groups[subGroup]!.subcommands[subName!]!;
+      if (handler.guards && handler.guards.length > 0) {
+        const guardResult = await ctx.client.guards.execute(ctx, handler.guards);
+        if (!guardResult.allowed) return;
+      }
       await handler.run(ctx);
       return;
     }
 
     if (subName && definition.subcommands?.[subName]) {
       const handler = definition.subcommands[subName]!;
+      if (handler.guards && handler.guards.length > 0) {
+        const guardResult = await ctx.client.guards.execute(ctx, handler.guards);
+        if (!guardResult.allowed) return;
+      }
       await handler.run(ctx);
       return;
     }
