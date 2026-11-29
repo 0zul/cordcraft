@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { writeFileSync, existsSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 interface CommitInfo {
@@ -105,14 +105,27 @@ function getCommits(fromRef: string | null, toRef = 'HEAD'): CommitInfo[] {
     .filter((c): c is CommitInfo => c !== null);
 }
 
-export function generateChangelog(options: {
+export interface ChangelogOptions {
   version?: string;
   from?: string;
   to?: string;
   outputFile?: string;
-}): string {
+  prerelease?: boolean;
+}
+
+export function isPrerelease(version: string): boolean {
+  if (!version) return false;
+  // Matches standard SemVer pre-release versions (e.g. v1.0.0-alpha, 1.0.0-beta.1, 1.0.0-rc.0, 1.0.0-next.1)
+  return (
+    /^[vV]?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$/.test(version) ||
+    /-(alpha|beta|rc|preview|canary|dev|next|pre)/i.test(version)
+  );
+}
+
+export function generateChangelog(options: ChangelogOptions = {}): string {
   const repo = getRepoInfo();
   const currentVersion = options.version ?? process.env.RELEASE_VERSION ?? 'v1.0.0';
+  const isPre = options.prerelease !== undefined ? options.prerelease : isPrerelease(currentVersion);
   const previousTag = options.from ?? getPreviousTag(currentVersion);
   const toRef = options.to ?? 'HEAD';
 
@@ -153,13 +166,21 @@ export function generateChangelog(options: {
   const formatItem = (c: CommitInfo): string => {
     const link = `[\`${c.shortHash}\`](${repo.url}/commit/${c.hash})`;
     const scopeStr = c.scope ? `**${c.scope}:** ` : '';
-    return `- ${link} - ${scopeStr}${c.description}`;
+    const authorStr = c.authorName ? ` *(by @${c.authorName})*` : '';
+    return `- ${link} - ${scopeStr}${c.description}${authorStr}`;
   };
 
   const sections: string[] = [];
 
-  sections.push(`# Release ${currentVersion}`);
+  const titlePrefix = isPre ? 'Pre-release' : 'Release';
+  sections.push(`# ${titlePrefix} ${currentVersion}`);
   sections.push(`*Generated on ${new Date().toISOString().split('T')[0]}*\n`);
+
+  if (isPre) {
+    sections.push(
+      `> [!WARNING]\n> **Pre-release Build**: This is an early preview/testing release (\`${currentVersion}\`). It may contain experimental features, breaking API changes, or unstable behavior. Not recommended for critical production workloads.\n`,
+    );
+  }
 
   if (added.length > 0) {
     sections.push(`## 🚀 Added`);
@@ -191,19 +212,6 @@ export function generateChangelog(options: {
     sections.push('');
   }
 
-  // All changes since previous tag/version
-  const lastVersionLabel = previousTag ?? 'the initial commit';
-  sections.push(`## 📜 All changes since ${lastVersionLabel}`);
-  sections.push(
-    commits
-      .map((c) => {
-        const link = `[\`${c.shortHash}\`](${repo.url}/commit/${c.hash})`;
-        return `- ${link} ${c.subject} *(by @${c.authorName})*`;
-      })
-      .join('\n'),
-  );
-  sections.push('');
-
   // Comparison URL
   if (previousTag) {
     sections.push(
@@ -232,14 +240,17 @@ if (isCli) {
   let outputFile: string | undefined;
   let version = 'v1.0.0';
   let from: string | undefined;
+  let prerelease: boolean | undefined;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--output' && args[i + 1]) outputFile = args[++i];
-    if (args[i] === '--version' && args[i + 1]) version = args[++i];
+    if (args[i] === '--version' && args[i + 1]) version = args[++i] ?? 'v1.0.0';
     if (args[i] === '--from' && args[i + 1]) from = args[++i];
+    if (args[i] === '--prerelease') prerelease = true;
+    if (args[i] === '--no-prerelease') prerelease = false;
   }
 
-  const changelog = generateChangelog({ version, outputFile, from });
+  const changelog = generateChangelog({ version, outputFile, from, prerelease });
   if (!outputFile) {
     console.log(changelog);
   }
