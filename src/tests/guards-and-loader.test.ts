@@ -191,6 +191,71 @@ describe('Middleware & Precondition Pipeline (Guards)', () => {
 
     assert.strictEqual(await blacklist.run({ channelId: 'blocked-1', replyError: async () => {} }, async () => {}), false);
     assert.strictEqual(await blacklist.run({ channelId: 'allowed-1', replyError: async () => {} }, async () => {}), true);
+
+    // Dynamic database resolver function test
+    const dynamicWhitelist = AllowedChannels(async (ctx: any) => {
+      // Simulate database lookup:
+      return ctx.guildId === 'guildA' ? ['chan-A1', 'chan-A2'] : [];
+    });
+
+    assert.strictEqual(
+      await dynamicWhitelist.run({ guildId: 'guildA', channelId: 'chan-A1', replyError: async () => {} }, async () => {}),
+      true,
+    );
+    assert.strictEqual(
+      await dynamicWhitelist.run({ guildId: 'guildA', channelId: 'chan-B1', replyError: async () => {} }, async () => {}),
+      false,
+    );
+    // When no channels configured for guildB, allows by default (allowIfUnset: true)
+    assert.strictEqual(
+      await dynamicWhitelist.run({ guildId: 'guildB', channelId: 'chan-B1', replyError: async () => {} }, async () => {}),
+      true,
+    );
+
+    // KeyValueStore descriptor test
+    const kvStoreWhitelist = AllowedChannels({ store: 'guild_settings', key: (ctx) => `${ctx.guildId}:channels` });
+    const fakeClientCtx = {
+      guildId: 'guild1',
+      channelId: 'chan-special',
+      client: {
+        database: {
+          getKeyValueStore: () => ({
+            get: async () => ['chan-special'],
+          }),
+        },
+      },
+      replyError: async () => {},
+    };
+    assert.strictEqual(await kvStoreWhitelist.run(fakeClientCtx, async () => {}), true);
+  });
+
+  test('Built-in Guards: HasRoles with dynamic database resolver and KeyValueStore', async () => {
+    // Dynamic resolver function: fetches role ID from database/kv store
+    const dynamicRoles = HasRoles(async (ctx: any) => {
+      return ctx.guildId === 'guildA' ? 'admin-role' : null;
+    });
+
+    const memberWithAdmin = {
+      guildId: 'guildA',
+      member: { roles: { cache: new Set(['admin-role']) } },
+      replyError: async () => {},
+    };
+    const memberWithoutAdmin = {
+      guildId: 'guildA',
+      member: { roles: { cache: new Set(['user-role']) } },
+      replyError: async () => {},
+    };
+
+    assert.strictEqual(await dynamicRoles.run(memberWithAdmin, async () => {}), true);
+    assert.strictEqual(await dynamicRoles.run(memberWithoutAdmin, async () => {}), false);
+
+    // When guild has no role configured, allows by default
+    const guildWithoutRole = {
+      guildId: 'guildB',
+      member: { roles: { cache: new Set(['user-role']) } },
+      replyError: async () => {},
+    };
+    assert.strictEqual(await dynamicRoles.run(guildWithoutRole, async () => {}), true);
   });
 
   test('Built-in Guards: BotNotTarget and SelfNotTarget', async () => {
