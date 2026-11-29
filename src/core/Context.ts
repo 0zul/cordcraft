@@ -1,0 +1,378 @@
+import {
+  type AnySelectMenuInteraction,
+  type Attachment,
+  type AutocompleteInteraction,
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+  type Guild,
+  type GuildBasedChannel,
+  type GuildMember,
+  type InteractionEditReplyOptions,
+  type InteractionReplyOptions,
+  type InteractionResponse,
+  type Message,
+  type MessagePayload,
+  type ModalSubmitInteraction,
+  type Role,
+  type TextBasedChannel,
+  type User,
+  type EmbedBuilder,
+} from 'discord.js';
+import type { BotClient } from './BotClient.js';
+import type { DatabaseManager } from '../database/DatabaseManager.js';
+import type { Identifiable, KeyValueStore, Repository } from '../database/types.js';
+import { CustomEmbed } from '../helpers/Embeds.js';
+import { createPaginator, type PaginationOptions } from '../helpers/Paginator.js';
+
+export class CommandContext {
+  constructor(
+    public readonly client: BotClient,
+    public readonly interaction: ChatInputCommandInteraction,
+  ) {}
+
+  get db(): DatabaseManager {
+    return this.client.database;
+  }
+
+  get user(): User {
+    return this.interaction.user;
+  }
+
+  get member(): GuildMember | null {
+    return (this.interaction.member as GuildMember | null) ?? null;
+  }
+
+  get guild(): Guild | null {
+    return this.interaction.guild;
+  }
+
+  get guildId(): string | null {
+    return this.interaction.guildId;
+  }
+
+  get channel(): TextBasedChannel | null {
+    return this.interaction.channel;
+  }
+
+  get channelId(): string {
+    return this.interaction.channelId;
+  }
+
+  // --- Option Getters ---
+  getString(name: string, required?: true): string;
+  getString(name: string, required: false): string | null;
+  getString(name: string, required = false): string | null {
+    return this.interaction.options.getString(name, required);
+  }
+
+  getInteger(name: string, required?: true): number;
+  getInteger(name: string, required: false): number | null;
+  getInteger(name: string, required = false): number | null {
+    return this.interaction.options.getInteger(name, required);
+  }
+
+  getNumber(name: string, required?: true): number;
+  getNumber(name: string, required: false): number | null;
+  getNumber(name: string, required = false): number | null {
+    return this.interaction.options.getNumber(name, required);
+  }
+
+  getBoolean(name: string, required?: true): boolean;
+  getBoolean(name: string, required: false): boolean | null;
+  getBoolean(name: string, required = false): boolean | null {
+    return this.interaction.options.getBoolean(name, required);
+  }
+
+  getUser(name: string, required?: true): User;
+  getUser(name: string, required: false): User | null;
+  getUser(name: string, required = false): User | null {
+    return this.interaction.options.getUser(name, required);
+  }
+
+  getMember(name: string): GuildMember | null {
+    return (this.interaction.options.getMember(name) as GuildMember | null) ?? null;
+  }
+
+  getChannel(name: string, required?: true): GuildBasedChannel;
+  getChannel(name: string, required: false): GuildBasedChannel | null;
+  getChannel(name: string, required = false): GuildBasedChannel | null {
+    return this.interaction.options.getChannel(name, required) as GuildBasedChannel | null;
+  }
+
+  getRole(name: string, required?: true): Role;
+  getRole(name: string, required: false): Role | null;
+  getRole(name: string, required = false): Role | null {
+    return this.interaction.options.getRole(name, required) as Role | null;
+  }
+
+  getAttachment(name: string, required?: true): Attachment;
+  getAttachment(name: string, required: false): Attachment | null;
+  getAttachment(name: string, required = false): Attachment | null {
+    return this.interaction.options.getAttachment(name, required);
+  }
+
+  // --- Response Helpers ---
+  async reply(
+    options: string | MessagePayload | InteractionReplyOptions,
+  ): Promise<InteractionResponse> {
+    if (typeof options === 'string') {
+      return this.interaction.reply({ content: options });
+    }
+    return this.interaction.reply(options);
+  }
+
+  async deferReply(ephemeral = false): Promise<InteractionResponse> {
+    return this.interaction.deferReply({ ephemeral });
+  }
+
+  async editReply(
+    options: string | MessagePayload | InteractionEditReplyOptions,
+  ): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.editReply({ content: options });
+    }
+    return this.interaction.editReply(options);
+  }
+
+  async followUp(
+    options: string | MessagePayload | InteractionReplyOptions,
+  ): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.followUp({ content: options });
+    }
+    return this.interaction.followUp(options);
+  }
+
+  async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.success(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.error(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async replyWarning(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.warning(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async replyInfo(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.info(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async paginate(pages: EmbedBuilder[], options?: PaginationOptions): Promise<Message | undefined> {
+    return createPaginator(this.interaction, pages, options);
+  }
+
+  // --- Database Shortcuts ---
+  getRepository<T extends Identifiable, IdType = string | number>(name: string): Repository<T, IdType> {
+    return this.client.database.getRepository<T, IdType>(name);
+  }
+
+  getKeyValueStore<V = unknown>(namespace: string): KeyValueStore<V> {
+    return this.client.database.getKeyValueStore<V>(namespace);
+  }
+}
+
+export class ButtonContext {
+  constructor(
+    public readonly client: BotClient,
+    public readonly interaction: ButtonInteraction,
+    public readonly params: Record<string, string> = {},
+  ) {}
+
+  get db(): DatabaseManager {
+    return this.client.database;
+  }
+
+  get user(): User {
+    return this.interaction.user;
+  }
+
+  get member(): GuildMember | null {
+    return (this.interaction.member as GuildMember | null) ?? null;
+  }
+
+  get guild(): Guild | null {
+    return this.interaction.guild;
+  }
+
+  async reply(options: string | MessagePayload | InteractionReplyOptions): Promise<InteractionResponse> {
+    if (typeof options === 'string') {
+      return this.interaction.reply({ content: options });
+    }
+    return this.interaction.reply(options);
+  }
+
+  async deferUpdate(): Promise<InteractionResponse> {
+    return this.interaction.deferUpdate();
+  }
+
+  async deferReply(ephemeral = false): Promise<InteractionResponse> {
+    return this.interaction.deferReply({ ephemeral });
+  }
+
+  async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.success(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.error(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+}
+
+export class SelectMenuContext {
+  constructor(
+    public readonly client: BotClient,
+    public readonly interaction: AnySelectMenuInteraction,
+    public readonly params: Record<string, string> = {},
+  ) {}
+
+  get db(): DatabaseManager {
+    return this.client.database;
+  }
+
+  get values(): string[] {
+    return this.interaction.values;
+  }
+
+  get user(): User {
+    return this.interaction.user;
+  }
+
+  get member(): GuildMember | null {
+    return (this.interaction.member as GuildMember | null) ?? null;
+  }
+
+  get guild(): Guild | null {
+    return this.interaction.guild;
+  }
+
+  async reply(options: string | MessagePayload | InteractionReplyOptions): Promise<InteractionResponse> {
+    if (typeof options === 'string') {
+      return this.interaction.reply({ content: options });
+    }
+    return this.interaction.reply(options);
+  }
+
+  async deferUpdate(): Promise<InteractionResponse> {
+    return this.interaction.deferUpdate();
+  }
+
+  async deferReply(ephemeral = false): Promise<InteractionResponse> {
+    return this.interaction.deferReply({ ephemeral });
+  }
+
+  async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.success(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.error(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+}
+
+export class ModalContext {
+  constructor(
+    public readonly client: BotClient,
+    public readonly interaction: ModalSubmitInteraction,
+    public readonly params: Record<string, string> = {},
+  ) {}
+
+  get db(): DatabaseManager {
+    return this.client.database;
+  }
+
+  get user(): User {
+    return this.interaction.user;
+  }
+
+  get member(): GuildMember | null {
+    return (this.interaction.member as GuildMember | null) ?? null;
+  }
+
+  get guild(): Guild | null {
+    return this.interaction.guild;
+  }
+
+  getText(customId: string): string {
+    return this.interaction.fields.getTextInputValue(customId);
+  }
+
+  async reply(options: string | MessagePayload | InteractionReplyOptions): Promise<InteractionResponse> {
+    if (typeof options === 'string') {
+      return this.interaction.reply({ content: options });
+    }
+    return this.interaction.reply(options);
+  }
+
+  async deferReply(ephemeral = false): Promise<InteractionResponse> {
+    return this.interaction.deferReply({ ephemeral });
+  }
+
+  async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.success(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.error(title, description);
+    if (this.interaction.deferred || this.interaction.replied) {
+      return this.interaction.editReply({ embeds: [embed] });
+    }
+    return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+}
+
+export class AutocompleteContext {
+  constructor(
+    public readonly client: BotClient,
+    public readonly interaction: AutocompleteInteraction,
+  ) {}
+
+  get db(): DatabaseManager {
+    return this.client.database;
+  }
+
+  get focusedOption() {
+    return this.interaction.options.getFocused(true);
+  }
+
+  async respond(choices: { name: string; value: string | number }[]): Promise<void> {
+    return this.interaction.respond(choices);
+  }
+}
