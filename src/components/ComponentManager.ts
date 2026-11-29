@@ -76,6 +76,31 @@ export class ComponentManager {
     return this;
   }
 
+  unregister(item: ButtonDefinition | SelectMenuDefinition | ModalDefinition): boolean {
+    const btnIdx = this.buttons.indexOf(item as any);
+    if (btnIdx !== -1) {
+      this.buttons.splice(btnIdx, 1);
+      return true;
+    }
+    const menuIdx = this.selectMenus.indexOf(item as any);
+    if (menuIdx !== -1) {
+      this.selectMenus.splice(menuIdx, 1);
+      return true;
+    }
+    const modalIdx = this.modals.indexOf(item as any);
+    if (modalIdx !== -1) {
+      this.modals.splice(modalIdx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  unregisterAll(): void {
+    this.buttons = [];
+    this.selectMenus = [];
+    this.modals = [];
+  }
+
   registerMany(items: (ButtonDefinition | SelectMenuDefinition | ModalDefinition)[]): this {
     for (const item of items) {
       if ('run' in item && 'customId' in item) {
