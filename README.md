@@ -518,15 +518,35 @@ CordCraft comes with a comprehensive suite of pre-built guards for every common 
 - `DmOnly`: Ensures command runs in Direct Messages (blocks servers).
 - `NsfwOnly`: Restricts command to Age-Restricted (NSFW) channels.
 - `ChannelTypeOnly(types)`: Restricts command to specific channel types (`GuildText`, `GuildVoice`, `AnnouncementThread`, etc.).
-- `AllowedChannels(channelIds)`: Whitelists specific channel IDs (e.g. only in `#bot-commands`).
-- `DisallowedChannels(channelIds)`: Blacklists specific channel IDs (e.g. disabled in `#general`).
+- `AllowedChannels(channelIds)`: Whitelists specific channel IDs. **Supports static IDs, async database resolvers, or KeyValueStore descriptors!**
+- `DisallowedChannels(channelIds)`: Blacklists specific channel IDs. **Supports static IDs, async database resolvers, or KeyValueStore descriptors!**
 
 #### 🛡️ Permissions, Roles & Hierarchy
 - `OwnerOnly`: Restricts command exclusively to bot owners/superusers.
 - `RequireUserPermissions(permissions)`: Verifies invoking user has specific permissions with clean error formatting.
 - `RequireBotPermissions(permissions)`: Verifies the bot has required permissions in the channel.
-- `HasRoles(roleIds, 'any' | 'all')`: Restricts command to members possessing specific roles.
+- `HasRoles(roleIds, 'any' | 'all')`: Restricts command to members possessing specific roles. **Supports static IDs, async database resolvers, or KeyValueStore descriptors!**
 - `HigherRoleThanTarget(optionName?)`: Moderation hierarchy guard! Ensures the moderator's highest role is strictly higher than the target member, and the bot's role is also higher.
+
+#### 💡 Dynamic Database & KeyValueStore Resolvers in Guards
+Guards can fetch configurations dynamically per guild directly from the database or KeyValueStore:
+```typescript
+// 1. Fetching allowed channel IDs from Database KeyValueStore
+AllowedChannels({ store: 'guild_config', key: (ctx) => `${ctx.guildId}:bot_channels` })
+
+// 2. Fetching moderator / admin roles dynamically via async database query
+HasRoles(async (ctx) => {
+  const store = ctx.client.database.getKeyValueStore('guild_roles');
+  const config = await store.get(ctx.guildId);
+  return config?.adminRoleId; // return single ID or array of IDs
+})
+
+// 3. Custom repository query
+AllowedChannels(async (ctx) => {
+  const settings = await ctx.client.database.getRepository('guild_settings').findById(ctx.guildId);
+  return settings?.whitelistedChannels ?? [];
+})
+```
 
 #### 👤 User & Target Validation
 - `BotNotTarget(optionName?)`: Prevents commands (rob, marry, warn, ban) from targeting bot accounts.
