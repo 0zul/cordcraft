@@ -1,10 +1,41 @@
-import type {
-  ApplicationCommandOptionData,
-  PermissionResolvable,
+import {
+  ApplicationCommandOptionType,
+  ApplicationCommandType,
+  type ApplicationCommandOptionData,
+  type ApplicationCommandSubCommandData,
+  type ApplicationCommandSubGroupData,
+  type PermissionResolvable,
 } from 'discord.js';
-import type { AutocompleteContext, CommandContext } from '../core/Context.js';
+import type {
+  AutocompleteContext,
+  CommandContext,
+  MessageCommandContext,
+  UserCommandContext,
+} from '../core/Context.js';
+
+export interface SubcommandDefinition {
+  /** Description of what this subcommand does */
+  description: string;
+  /** Arguments / options for this subcommand */
+  options?: Exclude<
+    ApplicationCommandOptionData,
+    ApplicationCommandSubCommandData | ApplicationCommandSubGroupData
+  >[];
+  /** Subcommand execution handler */
+  run: (ctx: CommandContext) => Promise<void> | void;
+  /** Autocomplete handler for dynamic option suggestions */
+  autocomplete?: (ctx: AutocompleteContext) => Promise<void> | void;
+}
+
+export interface SubcommandGroupDefinition {
+  /** Description of this subcommand group */
+  description: string;
+  /** Subcommands contained within this group */
+  subcommands: Record<string, SubcommandDefinition>;
+}
 
 export interface SlashCommandDefinition {
+  type?: ApplicationCommandType.ChatInput;
   /** The name of the slash command (must be lowercase, 1-32 chars) */
   name: string;
   /** Description of what the command does (1-100 chars) */
@@ -13,6 +44,10 @@ export interface SlashCommandDefinition {
   category?: string;
   /** Command options / arguments */
   options?: ApplicationCommandOptionData[];
+  /** Subcommands mapped by name */
+  subcommands?: Record<string, SubcommandDefinition>;
+  /** Subcommand groups mapped by name */
+  groups?: Record<string, SubcommandGroupDefinition>;
   /** Cooldown in seconds per user */
   cooldown?: number;
   /** Whether the command can only be used in a guild */
@@ -23,26 +58,193 @@ export interface SlashCommandDefinition {
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
   botPermissions?: PermissionResolvable[];
-  /** The main command execution handler */
-  run: (ctx: CommandContext) => Promise<void> | void;
+  /** The main command execution handler (optional if subcommands or groups are defined) */
+  run?: (ctx: CommandContext) => Promise<void> | void;
   /** Autocomplete handler for dynamic option suggestions */
   autocomplete?: (ctx: AutocompleteContext) => Promise<void> | void;
 }
 
+export interface UserCommandDefinition {
+  type: ApplicationCommandType.User;
+  /** The name of the context menu command as displayed in the right-click User menu */
+  name: string;
+  /** Optional category */
+  category?: string;
+  /** Cooldown in seconds per user */
+  cooldown?: number;
+  /** Whether the command can only be used in a guild */
+  guildOnly?: boolean;
+  /** Whether only bot owners can execute this command */
+  ownerOnly?: boolean;
+  /** Required permissions for the invoking user */
+  userPermissions?: PermissionResolvable[];
+  /** Required permissions for the bot in the guild/channel */
+  botPermissions?: PermissionResolvable[];
+  /** The main context menu execution handler */
+  run: (ctx: UserCommandContext) => Promise<void> | void;
+}
+
+export interface MessageCommandDefinition {
+  type: ApplicationCommandType.Message;
+  /** The name of the context menu command as displayed in the right-click Message Apps menu */
+  name: string;
+  /** Optional category */
+  category?: string;
+  /** Cooldown in seconds per user */
+  cooldown?: number;
+  /** Whether the command can only be used in a guild */
+  guildOnly?: boolean;
+  /** Whether only bot owners can execute this command */
+  ownerOnly?: boolean;
+  /** Required permissions for the invoking user */
+  userPermissions?: PermissionResolvable[];
+  /** Required permissions for the bot in the guild/channel */
+  botPermissions?: PermissionResolvable[];
+  /** The main context menu execution handler */
+  run: (ctx: MessageCommandContext) => Promise<void> | void;
+}
+
+export type ContextMenuCommandDefinition = UserCommandDefinition | MessageCommandDefinition;
+export type AnyCommandDefinition = SlashCommandDefinition | UserCommandDefinition | MessageCommandDefinition;
+
 /**
- * Easily define a fully-typed slash command.
+ * Easily define a fully-typed slash command with optional subcommands and groups.
+ */
+export function defineCommand(definition: SlashCommandDefinition): SlashCommandDefinition {
+  const options: ApplicationCommandOptionData[] = [...(definition.options ?? [])];
+
+  // Auto-compile subcommands into Discord ApplicationCommandOptionData
+  if (definition.subcommands) {
+    for (const [subName, subDef] of Object.entries(definition.subcommands)) {
+      options.push({
+        type: ApplicationCommandOptionType.Subcommand,
+        name: subName,
+        description: subDef.description,
+        options: subDef.options as any,
+      });
+    }
+  }
+
+  // Auto-compile subcommand groups
+  if (definition.groups) {
+    for (const [groupName, groupDef] of Object.entries(definition.groups)) {
+      const groupSubOptions: ApplicationCommandSubCommandData[] = [];
+      for (const [subName, subDef] of Object.entries(groupDef.subcommands)) {
+        groupSubOptions.push({
+          type: ApplicationCommandOptionType.Subcommand,
+          name: subName,
+          description: subDef.description,
+          options: subDef.options as any,
+        });
+      }
+      options.push({
+        type: ApplicationCommandOptionType.SubcommandGroup,
+        name: groupName,
+        description: groupDef.description,
+        options: groupSubOptions,
+      });
+    }
+  }
+
+  // Wrap run handler to automatically dispatch to subcommands or groups if configured
+  const originalRun = definition.run;
+  const dispatchRun = async (ctx: CommandContext) => {
+    const subGroup = ctx.subcommandGroup;
+    const subName = ctx.subcommand;
+
+    if (subGroup && definition.groups?.[subGroup]?.subcommands?.[subName ?? '']) {
+      const handler = definition.groups[subGroup]!.subcommands[subName!]!;
+      await handler.run(ctx);
+      return;
+    }
+
+    if (subName && definition.subcommands?.[subName]) {
+      const handler = definition.subcommands[subName]!;
+      await handler.run(ctx);
+      return;
+    }
+
+    if (originalRun) {
+      await originalRun(ctx);
+      return;
+    }
+
+    await ctx.replyError(
+      'Unknown Subcommand',
+      `No execution handler found for subcommand \`${subName ?? 'none'}\`.`,
+    );
+  };
+
+  // Wrap autocomplete handler to automatically dispatch to subcommands or groups if configured
+  const originalAutocomplete = definition.autocomplete;
+  const dispatchAutocomplete = async (ctx: AutocompleteContext) => {
+    const subGroup = ctx.interaction.options.getSubcommandGroup(false);
+    const subName = ctx.interaction.options.getSubcommand(false);
+
+    if (subGroup && definition.groups?.[subGroup]?.subcommands?.[subName ?? '']?.autocomplete) {
+      await definition.groups[subGroup]!.subcommands[subName!]!.autocomplete!(ctx);
+      return;
+    }
+
+    if (subName && definition.subcommands?.[subName]?.autocomplete) {
+      await definition.subcommands[subName]!.autocomplete!(ctx);
+      return;
+    }
+
+    if (originalAutocomplete) {
+      await originalAutocomplete(ctx);
+    }
+  };
+
+  return {
+    ...definition,
+    type: ApplicationCommandType.ChatInput,
+    options,
+    run: dispatchRun,
+    autocomplete: dispatchAutocomplete,
+  };
+}
+
+/**
+ * Define a User Context Menu command (right-click user -> Apps -> <Command Name>).
  *
  * @example
  * ```ts
- * export const PingCommand = defineCommand({
- *   name: 'ping',
- *   description: 'Check bot latency',
+ * export const UserInfo = defineUserCommand({
+ *   name: 'View Profile',
  *   run: async (ctx) => {
- *     await ctx.reply(`Pong! ${ctx.client.ws.ping}ms`);
+ *     await ctx.reply(`Target user is ${ctx.targetUser.tag}`);
  *   }
  * });
  * ```
  */
-export function defineCommand(definition: SlashCommandDefinition): SlashCommandDefinition {
-  return definition;
+export function defineUserCommand(
+  definition: Omit<UserCommandDefinition, 'type'>,
+): UserCommandDefinition {
+  return {
+    ...definition,
+    type: ApplicationCommandType.User,
+  };
+}
+
+/**
+ * Define a Message Context Menu command (right-click message -> Apps -> <Command Name>).
+ *
+ * @example
+ * ```ts
+ * export const ReportMessage = defineMessageCommand({
+ *   name: 'Report Message',
+ *   run: async (ctx) => {
+ *     await ctx.replySuccess('Reported', `Message from ${ctx.targetMessage.author.tag} reported.`);
+ *   }
+ * });
+ * ```
+ */
+export function defineMessageCommand(
+  definition: Omit<MessageCommandDefinition, 'type'>,
+): MessageCommandDefinition {
+  return {
+    ...definition,
+    type: ApplicationCommandType.Message,
+  };
 }
