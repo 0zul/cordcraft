@@ -234,6 +234,19 @@ export class CommandManager {
     return this;
   }
 
+  /**
+   * Unregister a command by name and optional type.
+   */
+  unregister(name: string, type: ApplicationCommandType = ApplicationCommandType.ChatInput): boolean {
+    if (type === ApplicationCommandType.User) {
+      return this.userCommands.delete(name);
+    } else if (type === ApplicationCommandType.Message) {
+      return this.messageCommands.delete(name);
+    } else {
+      return this.commands.delete(name);
+    }
+  }
+
   get(name: string): SlashCommandDefinition | undefined {
     return this.commands.get(name);
   }
@@ -491,6 +504,18 @@ export class CommandManager {
       return;
     }
 
+    // 6. Precondition guards & middleware pipeline (global middlewares + command-level guards)
+    const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+    if (!guardResult.allowed) {
+      if (guardResult.error) {
+        this.client.logger.error(`Error in guard execution for "/${command.name}":`, guardResult.error);
+        if (!interaction.replied && !interaction.deferred) {
+          await ctx.replyError('Execution Error', 'An error occurred during security/guard verification.');
+        }
+      }
+      return;
+    }
+
     // Execute command with error catching
     try {
       if (command.run) {
@@ -545,6 +570,14 @@ export class CommandManager {
         return;
       }
 
+      const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+      if (!guardResult.allowed) {
+        if (guardResult.error) {
+          this.client.logger.error(`Error in guard for User command "${command.name}":`, guardResult.error);
+        }
+        return;
+      }
+
       try {
         await command.run(ctx);
       } catch (error) {
@@ -587,6 +620,14 @@ export class CommandManager {
           `Please wait **${remainingCooldown.toFixed(1)}s** before using this again.`,
           true,
         );
+        return;
+      }
+
+      const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+      if (!guardResult.allowed) {
+        if (guardResult.error) {
+          this.client.logger.error(`Error in guard for Message command "${command.name}":`, guardResult.error);
+        }
         return;
       }
 
