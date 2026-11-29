@@ -7,9 +7,23 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release Tag (e.g. v1.0.0)'
+        description: 'Release Tag (e.g. v1.0.0, v1.1.0-beta.1)'
         required: false
         default: ''
+      prerelease:
+        description: 'Pre-release type'
+        required: false
+        type: choice
+        options:
+          - 'auto'
+          - 'true'
+          - 'false'
+        default: 'auto'
+      draft:
+        description: 'Create as Draft Release'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -39,7 +53,7 @@ jobs:
       - name: Run Test Suite
         run: bun test
 
-      - name: Determine Release Tag
+      - name: Determine Release Metadata
         id: vars
         run: |
           if [ -n "${{ github.event.inputs.tag }}" ]; then
@@ -49,21 +63,60 @@ jobs:
           else
             TAG="v$(node -p "require('./package.json').version")"
           fi
+
+          # Determine prerelease status
+          INPUT_PRERELEASE="${{ github.event.inputs.prerelease }}"
+          IS_PRERELEASE="false"
+
+          if [ "$INPUT_PRERELEASE" = "true" ]; then
+            IS_PRERELEASE="true"
+          elif [ "$INPUT_PRERELEASE" = "false" ]; then
+            IS_PRERELEASE="false"
+          else
+            # Auto-detect prerelease from tag (e.g., v1.0.0-alpha, v1.0.0-beta.1, v1.0.0-rc.0)
+            if echo "$TAG" | grep -Eq '^[vV]?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+' || echo "$TAG" | grep -Eiq '-(alpha|beta|rc|preview|canary|dev|next|pre)'; then
+              IS_PRERELEASE="true"
+            fi
+          fi
+
+          # Determine draft status
+          IS_DRAFT="${{ github.event.inputs.draft || 'false' }}"
+
+          # Determine release title
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            RELEASE_NAME="Pre-release $TAG"
+          else
+            RELEASE_NAME="Release $TAG"
+          fi
+
           echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "prerelease=$IS_PRERELEASE" >> $GITHUB_OUTPUT
+          echo "draft=$IS_DRAFT" >> $GITHUB_OUTPUT
+          echo "release_name=$RELEASE_NAME" >> $GITHUB_OUTPUT
+
           echo "Target Release Tag: $TAG"
+          echo "Is Pre-release: $IS_PRERELEASE"
+          echo "Is Draft: $IS_DRAFT"
+          echo "Release Name: $RELEASE_NAME"
 
       - name: Generate Formatted Release Changelog
         run: |
-          bun run scripts/release-changelog.ts --version "${{ steps.vars.outputs.tag }}" --output RELEASE_CHANGELOG.md
+          EXTRA_FLAGS=""
+          if [ "${{ steps.vars.outputs.prerelease }}" = "true" ]; then
+            EXTRA_FLAGS="--prerelease"
+          else
+            EXTRA_FLAGS="--no-prerelease"
+          fi
+          bun run scripts/release-changelog.ts --version "${{ steps.vars.outputs.tag }}" --output RELEASE_CHANGELOG.md $EXTRA_FLAGS
           cat RELEASE_CHANGELOG.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.vars.outputs.tag }}
-          name: Release ${{ steps.vars.outputs.tag }}
+          name: ${{ steps.vars.outputs.release_name }}
           body_path: RELEASE_CHANGELOG.md
-          draft: false
-          prerelease: false
+          draft: ${{ steps.vars.outputs.draft == 'true' }}
+          prerelease: ${{ steps.vars.outputs.prerelease == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
