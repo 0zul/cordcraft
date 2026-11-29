@@ -25,6 +25,12 @@ export * from './helpers/index.js';
 // Utilities (Logger)
 export * from './utils/index.js';
 
+// Middleware & Precondition Guards
+export * from './guards/index.js';
+
+// Module Loader & Hot-Reloading
+export * from './loader/index.js';
+
 // Re-export common discord.js essentials for developer convenience
 export {
   GatewayIntentBits,
