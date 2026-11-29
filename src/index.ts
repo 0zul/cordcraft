@@ -1,6 +1,12 @@
 // Core & Client
 export * from './core/index.js';
 
+// Configuration & Environment Variables
+export * from './config/index.js';
+
+// Audio & Voice Engine (Lavalink & NodeLink)
+export * from './music/index.js';
+
 // Database Abstraction & Multi-Database Adapters (MongoDB, PostgreSQL, MySQL, SQLite)
 export * from './database/index.js';
 
