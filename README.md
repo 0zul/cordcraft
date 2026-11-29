@@ -365,6 +365,111 @@ economyLogger.info('Transferred 500 coins to Alex');
 
 ---
 
+## 🎵 Music Voice Engine (Lavalink & NodeLink)
+
+CordCraft features built-in voice audio support compatible with both **Lavalink v4** and **NodeLink**:
+
+### Setup Music Nodes
+You can configure nodes via `.env` or in `BotClient`:
+
+```typescript
+const client = new BotClient({
+  music: {
+    nodes: [
+      {
+        name: 'Primary-Lavalink',
+        host: 'localhost',
+        port: 2333,
+        password: 'youshallnotpass',
+        serverType: 'lavalink',
+      },
+      {
+        name: 'Backup-NodeLink',
+        host: 'localhost',
+        port: 2334,
+        password: 'youshallnotpass',
+        serverType: 'nodelink',
+      },
+    ],
+    defaultSearchSource: 'youtube', // 'youtube' | 'youtubemusic' | 'soundcloud' | 'spotify'
+    defaultVolume: 80,
+    autoLeaveOnEmpty: true,
+  },
+});
+```
+
+### Music Commands in Minutes
+```typescript
+import { defineCommand } from 'cordcraft';
+
+export const PlayCommand = defineCommand({
+  name: 'play',
+  description: 'Play a song or playlist',
+  options: [{ name: 'query', description: 'Song title or link', type: 3, required: true }],
+  run: async (ctx) => {
+    const voiceChannel = ctx.member?.voice?.channel;
+    if (!voiceChannel) return ctx.replyError('Error', 'Join a voice channel first!');
+
+    await ctx.deferReply();
+    const query = ctx.getString('query', true);
+    const res = await ctx.music.search(query);
+
+    const player = ctx.music.createPlayer({
+      guildId: ctx.guildId!,
+      voiceChannelId: voiceChannel.id,
+      textChannelId: ctx.channelId,
+    });
+
+    if (res.loadType === 'playlist') {
+      player.queue.add((res.data as any).tracks);
+      await ctx.replySuccess('Playlist Added', `Enqueued ${(res.data as any).tracks.length} tracks.`);
+    } else {
+      const track = Array.isArray(res.data) ? res.data[0] : res.data;
+      player.queue.add(track);
+      await ctx.replySuccess('Enqueued', `Playing: **${track.info.title}**`);
+    }
+
+    if (!player.playing) await player.play();
+  },
+});
+```
+
+---
+
+## ⚙️ Environment Variables (.env) Support
+
+CordCraft automatically loads from `.env` files with sensible type coercions:
+
+```bash
+# Bot
+DISCORD_TOKEN=your_bot_token_here
+DISCORD_CLIENT_ID=your_client_id
+DISCORD_GUILD_ID=your_test_guild_id
+DISCORD_OWNER_IDS=123456789,987654321
+
+# Database (sqlite | postgres | mysql | mongodb)
+DB_DRIVER=sqlite
+SQLITE_FILE=./data/bot.sqlite
+
+# Logging
+LOG_LEVEL=info
+LOG_PROVIDER=pino
+LOG_COLORIZE=true
+
+# Lavalink & NodeLink
+LAVALINK_HOST=localhost
+LAVALINK_PORT=2333
+LAVALINK_PASSWORD=youshallnotpass
+
+NODELINK_HOST=localhost
+NODELINK_PORT=2334
+NODELINK_PASSWORD=youshallnotpass
+```
+
+---
+
+## 🎛️ Interactive Components (Buttons, Select Menus, Modals)
+
 CordCraft supports parameterized routing for component `customId`s:
 
 ### Buttons with Route Parameters
