@@ -126,6 +126,8 @@ export class BotClient extends Client {
       try {
         if (interaction.isChatInputCommand()) {
           await this.commands.handleInteraction(interaction);
+        } else if (interaction.isContextMenuCommand()) {
+          await this.commands.handleContextMenu(interaction);
         } else if (interaction.isAutocomplete()) {
           await this.commands.handleAutocomplete(interaction);
         } else if (interaction.isButton()) {
