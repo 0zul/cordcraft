@@ -1,0 +1,453 @@
+# 🛠️ CordCraft
+
+> An extensive, developer-friendly, fully-typed Discord Bot Framework for TypeScript with out-of-the-box support for **MongoDB**, **PostgreSQL**, **MySQL**, and **SQLite**.
+
+---
+
+## ✨ Features
+
+- 💎 **100% Fully Typed**: Built with strict TypeScript inference for commands, options, events, components, and database models.
+- 🗄️ **Multi-Database Support Out of the Box**: Switch between **MongoDB**, **PostgreSQL**, **MySQL**, and **SQLite** with zero code changes in your bot logic.
+- 🧠 **Ergonomic Data Layer**:
+  - **Typed Repository Pattern**: `findById`, `findOne`, `find`, `create`, `update`, `updateById`, `upsert`, `delete`, `count`.
+  - **Filter Operators**: `$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`, `$in`, `$nin`, and `$like`.
+  - **Key-Value Store**: Built-in persistent namespace stores for guild settings, user cache, or temporary state with optional TTL.
+  - **Native Client Access**: Escape hatch via `repo.raw()` or `db.raw()` to access underlying `pg.Pool`, `mysql.Pool`, `mongodb.Db`, or SQLite database.
+- ⚡ **Intuitive Command Authoring & Smart Deployment**:
+  - `defineCommand(...)` with automatic option getters (`ctx.getString`, `ctx.getUser`, `ctx.getInteger`, etc.).
+  - Built-in per-user cooldowns, user permissions, bot permissions, and owner-only guards.
+  - **No Duplicate Commands**:
+    - **Local Deduplication**: Configurable duplicate policies (`'warn'`, `'ignore'`, `'replace'`, `'throw'`) so registering the same command twice is handled safely.
+    - **Smart Remote Diffing**: Compares registered commands against Discord's live REST API. If nothing has changed, it **skips deployment entirely**, saving rate limits and preventing redundant registrations!
+- 🎨 **Beautiful Colored Logging with Pino**:
+  - Powered by **Pino** and **`pino-pretty`** out of the box with vibrant colored levels, timestamps, tags, and structured JSON logs.
+  - Custom tag namespaces and child loggers (`client.logger.child('Economy')`).
+- 🧩 **Interactive Component Routing**:
+  - `defineButton`, `defineSelectMenu`, `defineModal` with parameterized route matching (e.g. `'role:claim:{roleId}'` ➔ `ctx.params.roleId`) and RegEx support.
+- 📖 **Built-in Interactive Pagination**: Multi-page embed paginator (`⏮️`, `◀️`, `▶️`, `⏭️`) ready with one line of code: `await ctx.paginate(pages)`.
+- 🎨 **Beautiful Embedded UI Helpers**: `CustomEmbed.success()`, `CustomEmbed.error()`, `CustomEmbed.warning()`, `CustomEmbed.info()`.
+- 🚀 **Runtime Agnostic**: Runs smoothly on both **Node.js** (v18+) and **Bun** (v1+).
+
+---
+
+## 📦 Installation
+
+```bash
+npm install cordcraft discord.js
+# or with bun:
+bun add cordcraft discord.js
+# or with pnpm:
+pnpm add cordcraft discord.js
+```
+
+### Database Drivers
+Install the driver corresponding to your preferred database:
+
+```bash
+# For SQLite (Node.js or Bun)
+npm install better-sqlite3
+
+# For PostgreSQL
+npm install pg @types/pg
+
+# For MySQL
+npm install mysql2
+
+# For MongoDB
+npm install mongodb
+```
+
+---
+
+## 🚀 Quick Start
+
+Here is a complete bot in less than 50 lines:
+
+```typescript
+import {
+  BotClient,
+  defineCommand,
+  defineEvent,
+  CustomEmbed,
+  GatewayIntentBits,
+  ApplicationCommandOptionType,
+} from 'cordcraft';
+
+// 1. Initialize BotClient with your database of choice
+const client = new BotClient({
+  intents: [GatewayIntentBits.Guilds],
+  database: {
+    driver: 'sqlite',
+    filename: './bot.sqlite', // or postgres, mysql, mongodb
+  },
+  ownerIds: ['YOUR_DISCORD_USER_ID'],
+  autoDeployCommands: true, // Automatically registers slash commands with Discord
+});
+
+// 2. Define a typed command
+const pingCommand = defineCommand({
+  name: 'ping',
+  description: 'Check bot latency and database connection',
+  cooldown: 5, // 5 second cooldown per user
+  run: async (ctx) => {
+    await ctx.replySuccess('Pong!', `Gateway Ping: \`${ctx.client.ws.ping}ms\``);
+  },
+});
+
+// 3. Define a typed event
+const readyEvent = defineEvent('ready', (c) => {
+  c.logger.info(`Logged in as ${c.user?.tag}! Database: ${c.database.driver}`);
+}, { once: true });
+
+// 4. Register and start
+client.commands.register(pingCommand);
+client.events.register(readyEvent);
+
+client.start(process.env.DISCORD_TOKEN);
+```
+
+---
+
+## 🗄️ Multi-Database Setup
+
+You can change databases at any time without changing how you write your commands or repositories!
+
+### 1. SQLite
+```typescript
+const client = new BotClient({
+  database: {
+    driver: 'sqlite',
+    filename: './data/bot.sqlite', // or ':memory:'
+  },
+});
+```
+
+### 2. PostgreSQL
+```typescript
+const client = new BotClient({
+  database: {
+    driver: 'postgres',
+    connectionString: process.env.DATABASE_URL, // or host, port, user, password, database
+  },
+});
+```
+
+### 3. MySQL
+```typescript
+const client = new BotClient({
+  database: {
+    driver: 'mysql',
+    host: 'localhost',
+    port: 3306,
+    user: 'root',
+    password: 'password',
+    database: 'discord_bot',
+  },
+});
+```
+
+### 4. MongoDB
+```typescript
+const client = new BotClient({
+  database: {
+    driver: 'mongodb',
+    uri: 'mongodb://localhost:27017',
+    dbName: 'discord_bot',
+  },
+});
+```
+
+---
+
+## 📝 Writing Database Functions
+
+### Type-Safe Repository
+Repositories give you standard CRUD operations on any database:
+
+```typescript
+import type { Identifiable } from 'cordcraft';
+
+interface UserEconomy extends Identifiable {
+  id: string; // User ID
+  username: string;
+  coins: number;
+  level: number;
+}
+
+// In any command or event handler:
+const users = ctx.getRepository<UserEconomy>('user_economy');
+
+// Upsert (Insert or update if exists)
+await users.upsert('123456789', {
+  id: '123456789',
+  username: 'Alex',
+  coins: 500,
+  level: 1,
+});
+
+// Find by ID
+const user = await users.findById('123456789');
+
+// Query with filter operators, sorting, and pagination
+const topUsers = await users.find(
+  { coins: { $gte: 100 } },
+  { sort: { coins: 'desc' }, limit: 10 }
+);
+
+// Update by ID or filter
+await users.updateById('123456789', { coins: 600 });
+await users.update({ level: 1 }, { level: 2 });
+
+// Delete
+await users.deleteById('123456789');
+
+// Count
+const totalRich = await users.count({ coins: { $gte: 1000 } });
+```
+
+### Query Filter Operators
+| Operator | Description | Example |
+| :--- | :--- | :--- |
+| `$eq` | Equal to | `{ level: { $eq: 5 } }` |
+| `$ne` | Not equal to | `{ status: { $ne: 'banned' } }` |
+| `$gt` | Greater than | `{ coins: { $gt: 100 } }` |
+| `$gte` | Greater than or equal | `{ level: { $gte: 10 } }` |
+| `$lt` | Less than | `{ strikes: { $lt: 3 } }` |
+| `$lte` | Less than or equal | `{ balance: { $lte: 0 } }` |
+| `$in` | In array | `{ role: { $in: ['admin', 'mod'] } }` |
+| `$nin` | Not in array | `{ id: { $nin: ['blacklisted_id'] } }` |
+| `$like` | SQL LIKE pattern | `{ username: { $like: '%bot%' } }` |
+
+### Key-Value Store
+For simple guild settings, user preferences, or caches:
+
+```typescript
+interface GuildConfig {
+  prefix: string;
+  welcomeChannelId: string;
+}
+
+const settings = ctx.getKeyValueStore<GuildConfig>('guild_config');
+
+// Set with optional TTL in seconds
+await settings.set(ctx.guildId!, { prefix: '!', welcomeChannelId: '987654' });
+
+// Get with fallback
+const config = await settings.getOrDefault(ctx.guildId!, {
+  prefix: '/',
+  welcomeChannelId: '',
+});
+
+// Check existence
+const exists = await settings.has(ctx.guildId!);
+
+// Delete
+await settings.delete(ctx.guildId!);
+```
+
+---
+
+## 💻 Writing Commands
+
+`defineCommand` provides clean autocompletion, type checking, and guards:
+
+```typescript
+import {
+  defineCommand,
+  ApplicationCommandOptionType,
+  PermissionFlagsBits,
+} from 'cordcraft';
+
+export const GiveCoinsCommand = defineCommand({
+  name: 'give',
+  description: 'Give coins to another user',
+  category: 'Economy',
+  cooldown: 5, // Cooldown in seconds
+  guildOnly: true, // Server only
+  userPermissions: [PermissionFlagsBits.ManageGuild], // Required user permissions
+  options: [
+    {
+      name: 'target',
+      description: 'The user to give coins to',
+      type: ApplicationCommandOptionType.User,
+      required: true,
+    },
+    {
+      name: 'amount',
+      description: 'Number of coins to give',
+      type: ApplicationCommandOptionType.Integer,
+      required: true,
+      minValue: 1,
+    },
+  ],
+  run: async (ctx) => {
+    // Strongly-typed option extraction:
+    const target = ctx.getUser('target', true);
+    const amount = ctx.getInteger('amount', true);
+
+    const users = ctx.getRepository('user_economy');
+    const existing = await users.findById(target.id);
+
+    await users.upsert(target.id, {
+      id: target.id,
+      username: target.username,
+      coins: (existing?.coins ?? 0) + amount,
+    });
+
+    // Preset embeds
+    await ctx.replySuccess(
+      'Coins Transferred',
+      `Successfully granted **${amount.toLocaleString()} coins** to ${target}!`,
+    );
+  },
+});
+```
+
+---
+
+## 🛡️ Preventing Duplicate Commands & Smart REST Sync
+
+CordCraft handles duplicate commands at two distinct layers:
+
+### 1. Local Registration Policy
+If code tries to register a command with the same name twice:
+```typescript
+const client = new BotClient({
+  database: { driver: 'sqlite', filename: './bot.sqlite' },
+  // 'warn' (default) | 'ignore' | 'replace' | 'throw'
+  duplicateCommandPolicy: 'warn',
+});
+```
+
+### 2. Smart Discord REST Diffing (Zero Redundant Deploys)
+When `client.deployCommands()` (or `autoDeployCommands: true`) runs:
+1. CordCraft automatically queries Discord for existing deployed commands via the REST API.
+2. It performs a deep comparison of names, descriptions, options (types, choices, nested subcommands), and `dmPermission`.
+3. If no changes are detected, it **skips the deployment call**:
+   ```
+   [INFO] [Commands] All 15 commands are already in sync with Discord (global). Skipping deployment.
+   ```
+4. If changes are detected, only then does it sync and log:
+   ```
+   [INFO] [Commands] Syncing 15 commands to Discord (global) [1 new, 2 updated, 0 removed]...
+   ```
+5. You can also pass `{ force: true }` or clear commands with `client.clearCommands(guildId)`:
+   ```typescript
+   await client.deployCommands(guildId, { force: true });
+   await client.clearCommands(guildId); // wipes guild commands to avoid global/guild duplicates
+   ```
+
+---
+
+## 🪵 Beautiful Colored Console Logging (Pino)
+
+CordCraft integrates **Pino** and **`pino-pretty`** out of the box:
+
+```typescript
+const client = new BotClient({
+  database: { driver: 'sqlite', filename: './bot.sqlite' },
+  logger: {
+    provider: 'pino',    // 'pino' (default) or 'console'
+    level: 'debug',       // 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'
+    tag: 'MyBot',        // Prefix tag
+    colorize: true,      // Colorized console output
+  },
+});
+
+// Logs are beautifully colored with timestamps and tags:
+client.logger.info('Bot initialized successfully');
+client.logger.debug({ userId: '123' }, 'User logged in');
+
+// Child loggers with custom sub-tags:
+const economyLogger = client.logger.child('Economy');
+economyLogger.info('Transferred 500 coins to Alex');
+```
+
+---
+
+CordCraft supports parameterized routing for component `customId`s:
+
+### Buttons with Route Parameters
+```typescript
+import { defineButton } from 'cordcraft';
+
+// Pattern matches 'ticket:close:1234' and binds params.ticketId = '1234'
+export const CloseTicketButton = defineButton(
+  'ticket:close:{ticketId}',
+  async (ctx) => {
+    const { ticketId } = ctx.params;
+    await ctx.replySuccess('Ticket Closed', `Closed ticket #${ticketId}`);
+  }
+);
+
+client.components.registerButton(CloseTicketButton);
+```
+
+### Select Menus
+```typescript
+import { defineSelectMenu } from 'cordcraft';
+
+export const RoleSelect = defineSelectMenu('select:roles', async (ctx) => {
+  const selected = ctx.values; // string[] of selected values
+  await ctx.replySuccess('Roles Updated', `You selected: ${selected.join(', ')}`);
+});
+
+client.components.registerSelectMenu(RoleSelect);
+```
+
+### Modals
+```typescript
+import { defineModal } from 'cordcraft';
+
+export const FeedbackModal = defineModal('modal:feedback', async (ctx) => {
+  const comment = ctx.getText('input_comment');
+  await ctx.replySuccess('Feedback Received', `Thank you: "${comment}"`);
+});
+
+client.components.registerModal(FeedbackModal);
+```
+
+---
+
+## 📄 Interactive Embed Pagination
+
+Need a leaderboard or multi-page menu? Paginating takes one method call:
+
+```typescript
+import { CustomEmbed, defineCommand } from 'cordcraft';
+
+export const LeaderboardCommand = defineCommand({
+  name: 'leaderboard',
+  description: 'View the leaderboard',
+  run: async (ctx) => {
+    const pages = [
+      CustomEmbed.info('Top Players - Page 1', '1. Alice (1000)\n2. Bob (900)'),
+      CustomEmbed.info('Top Players - Page 2', '3. Charlie (800)\n4. Diana (700)'),
+      CustomEmbed.info('Top Players - Page 3', '5. Eve (600)\n6. Frank (500)'),
+    ];
+
+    // Automatically renders buttons: ⏮️ ◀️ 1/3 ▶️ ⏭️
+    await ctx.paginate(pages, { timeoutMs: 60_000, authorIdOnly: true });
+  },
+});
+```
+
+---
+
+## 🧪 Testing
+
+The framework includes a test suite covering repository operations, filter operators, component parameter routing, and client utilities:
+
+```bash
+# Run tests with Node:
+npm test
+
+# Run tests with Bun:
+bun test
+```
+
+---
+
+## 📜 License
+
+MIT License. Crafted for Discord bot developers.
