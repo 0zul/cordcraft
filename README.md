@@ -16,6 +16,8 @@
 - ⚡ **Intuitive Command Authoring & Smart Deployment**:
   - `defineCommand(...)` with automatic option getters (`ctx.getString`, `ctx.getUser`, `ctx.getInteger`, etc.).
   - Built-in per-user cooldowns, user permissions, bot permissions, and owner-only guards.
+  - **Context Menu Commands**: Right-click User and Message context menu commands via `defineUserCommand` and `defineMessageCommand`.
+  - **Subcommand & Subcommand Groups**: Declarative routing or fluent `CommandBuilder` with automatic option generation and type-safe routing.
   - **No Duplicate Commands**:
     - **Local Deduplication**: Configurable duplicate policies (`'warn'`, `'ignore'`, `'replace'`, `'throw'`) so registering the same command twice is handled safely.
     - **Smart Remote Diffing**: Compares registered commands against Discord's live REST API. If nothing has changed, it **skips deployment entirely**, saving rate limits and preventing redundant registrations!
@@ -298,6 +300,119 @@ export const GiveCoinsCommand = defineCommand({
     await ctx.replySuccess(
       'Coins Transferred',
       `Successfully granted **${amount.toLocaleString()} coins** to ${target}!`,
+    );
+  },
+});
+```
+
+### Subcommands & Subcommand Groups
+CordCraft lets you declare subcommands and subcommand groups directly in `defineCommand`. Discord options are automatically compiled and executions are automatically routed to the matching subcommand handler!
+
+```typescript
+export const ConfigCommand = defineCommand({
+  name: 'config',
+  description: 'Manage guild configuration',
+  subcommands: [
+    {
+      name: 'view',
+      description: 'View current server configuration',
+      run: async (ctx) => {
+        await ctx.reply('Here is your server configuration...');
+      },
+    },
+  ],
+  groups: [
+    {
+      name: 'roles',
+      description: 'Manage role settings',
+      subcommands: [
+        {
+          name: 'add',
+          description: 'Add an autorole',
+          options: [
+            {
+              name: 'role',
+              description: 'The role to add',
+              type: ApplicationCommandOptionType.Role,
+              required: true,
+            },
+          ],
+          run: async (ctx) => {
+            const role = ctx.getRole('role', true);
+            await ctx.replySuccess('Role Added', `Autorole set to ${role.name}`);
+          },
+        },
+      ],
+    },
+  ],
+});
+```
+
+### Fluent CommandBuilder
+Prefer builder syntax? `CommandBuilder` provides a chainable, fluent interface for slash commands, options, and subcommands:
+
+```typescript
+import { CommandBuilder } from 'cordcraft';
+
+export const UtilityCommand = new CommandBuilder('tool', 'Utility tools')
+  .setCategory('Utility')
+  .setCooldown(3)
+  .addSubcommand('calc', 'Calculate a math expression', (sub) =>
+    sub
+      .addStringOption('expr', 'Expression to evaluate', true)
+      .setHandler(async (ctx) => {
+        const expr = ctx.getString('expr', true);
+        await ctx.reply(`Evaluating: ${expr}`);
+      }),
+  )
+  .build();
+```
+
+---
+
+## 🎯 Context Menu Commands
+
+Context menus allow users to right-click a user or a message in Discord and trigger bot actions.
+
+### User Context Menu (`defineUserCommand`)
+```typescript
+import { defineUserCommand } from 'cordcraft';
+
+export const UserInfoCommand = defineUserCommand({
+  name: 'View Profile',
+  cooldown: 5,
+  run: async (ctx) => {
+    // ctx.targetUser and ctx.targetMember are automatically populated
+    const user = ctx.targetUser;
+    const member = ctx.targetMember;
+
+    await ctx.replyEmbed((e) =>
+      e
+        .setTitle(`${user.username}'s Profile`)
+        .setThumbnail(user.displayAvatarURL())
+        .addFields(
+          { name: 'User ID', value: user.id, inline: true },
+          { name: 'Joined', value: member?.joinedAt?.toLocaleDateString() ?? 'N/A', inline: true },
+        ),
+    );
+  },
+});
+```
+
+### Message Context Menu (`defineMessageCommand`)
+```typescript
+import { defineMessageCommand } from 'cordcraft';
+
+export const QuoteMessageCommand = defineMessageCommand({
+  name: 'Bookmark Message',
+  run: async (ctx) => {
+    // ctx.targetMessage is automatically populated
+    const msg = ctx.targetMessage;
+
+    await ctx.replySuccess(
+      'Message Saved',
+      `Saved message by **${msg.author.tag}**: "${msg.content.slice(0, 100)}"`,
+      true, // ephemeral
     );
   },
 });
