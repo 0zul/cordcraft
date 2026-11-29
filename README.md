@@ -27,6 +27,17 @@
 - 🛡️ **Extensible Middleware & Precondition Pipeline (Guards)**:
   - Global middlewares (`client.use(...)`) and command/subcommand guards (`guards: [InVoiceChannel, HasRoles(...), RateLimit(...)]`).
   - Precondition guards, Koa/Express-style chained middlewares, custom failure responses, and error containment.
+- ⚡ **Optional Redis & In-Memory Caching Layer**:
+  - High-performance caching facade (`client.cache`) supporting in-memory TTL caching and optional enterprise **Redis** (`ioredis`).
+  - Cache-aside pattern (`client.cache.wrap(...)`), isolated namespaces (`getKeyValueStore`), and graceful fallback with zero required peer dependencies.
+- ⏰ **Background Task & Cron Scheduler**:
+  - Native background scheduler (`client.tasks`) supporting standard 5-field cron syntax (`'0 0 * * *'`), duration strings (`'15s'`, `'5m'`, `'2h'`), and delayed tasks.
+  - Full task control (`pause`, `resume`, `cancel`, `runNow`) with complete unhandled error isolation.
+- 🌐 **Built-in Internationalization (i18n)**:
+  - Direct interaction locale detection (`ctx.interaction.locale`), directory dictionary loaders, dot-notation keys, and parameter interpolation via `ctx.t(...)`.
+- 🩺 **Health Diagnostics & Embedded HTTP Probes**:
+  - Comprehensive health metrics (`client.health.check()`): Discord gateway latency, database round-trip ping, process memory (RSS/heap), and uptime.
+  - Built-in zero-dependency HTTP probe server (`node:http`) serving `/health`, `/live`, and `/ready` for Kubernetes and Docker deployments.
 - 🎨 **Beautiful Colored Logging with Pino**:
   - Powered by **Pino** and **`pino-pretty`** out of the box with vibrant colored levels, timestamps, tags, and structured JSON logs.
   - Custom tag namespaces and child loggers (`client.logger.child('Economy')`).
@@ -797,6 +808,104 @@ export const LeaderboardCommand = defineCommand({
     await ctx.paginate(pages, { timeoutMs: 60_000, authorIdOnly: true });
   },
 });
+```
+
+---
+
+## ⚡ Optional Redis & In-Memory Caching
+
+Accelerate your bot with `client.cache`:
+
+```typescript
+// 1. Cache-Aside pattern: query DB only when cache misses
+const topUsers = await client.cache.wrap('leaderboard:top10', async () => {
+  return await client.database.getRepository('users').find({}, { sort: { xp: 'desc' }, limit: 10 });
+}, 60); // 60s TTL
+
+// 2. Direct key-value operations with TTL
+await client.cache.set('session:user_123', { token: 'xyz' }, 300);
+const session = await client.cache.get('session:user_123');
+
+// 3. Optional Redis backend (gracefully falls back to memory if unconfigured)
+const client = new BotClient({
+  cache: {
+    driver: 'redis',
+    redis: { host: '127.0.0.1', port: 6379, password: process.env.REDIS_PASS },
+    defaultTtl: 300,
+  },
+});
+```
+
+---
+
+## ⏰ Background Tasks & Cron Scheduler
+
+Run recurring background jobs without external dependencies:
+
+```typescript
+// Cron job: run every day at midnight
+client.tasks.scheduleCron('daily-cleanup', '0 0 * * *', async () => {
+  client.logger.info('Performing daily database maintenance...');
+  await client.database.getRepository('temp_codes').delete({ expiresAt: { $lt: new Date() } });
+});
+
+// Human-readable interval: update presence every 5 minutes
+client.tasks.scheduleInterval('update-presence', '5m', async () => {
+  client.user?.setActivity(`${client.guilds.cache.size} servers!`);
+}, { runOnInit: true });
+
+// One-off timeout
+client.tasks.scheduleTimeout('delayed-alert', '30s', async () => {
+  client.logger.info('30 seconds elapsed!');
+});
+```
+
+---
+
+## 🌐 Built-in Internationalization (i18n)
+
+Speak your users' native language automatically:
+
+```typescript
+// 1. Configure i18n
+const client = new BotClient({
+  i18n: {
+    defaultLocale: 'en-US',
+    localesPath: './locales', // loads ./locales/en-US.json, ./locales/es-ES.json, etc.
+  },
+});
+
+// 2. Use ctx.t in commands (automatically resolves user/guild locale)
+export const pingCommand = defineCommand({
+  name: 'ping',
+  description: 'Check latency',
+  run: async (ctx) => {
+    // en-US.json: { "ping": { "response": "Pong! {{latency}}ms" } }
+    const message = ctx.t('ping.response', { latency: ctx.client.ws.ping });
+    await ctx.reply(message);
+  },
+});
+```
+
+---
+
+## 🩺 Health Diagnostics & HTTP Probes
+
+Ship to Kubernetes, Docker, or Cloud Run with production-ready health checks:
+
+```typescript
+const client = new BotClient({
+  health: {
+    enabled: true,
+    port: 8080, // Embedded HTTP server (node:http)
+    endpoint: '/health',
+  },
+});
+
+// Serves:
+// GET /health -> Full diagnostic JSON (Discord ws ping, DB latency, memory RSS/heap, uptime)
+// GET /live   -> 200 OK (Kubernetes liveness probe)
+// GET /ready  -> 200 OK when Discord WS is connected; 503 Service Unavailable otherwise
 ```
 
 ---

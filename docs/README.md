@@ -36,3 +36,15 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 
 ### 🧩 Interactive Components & UI
 - [Components & Paginator](./components/interactive-components.md) — Buttons, select menus, modals, parameterized routing (`{roleId}`), and one-line embed pagination.
+
+### ⚡ Caching & Key-Value Store
+- [Caching & Redis Layer](./cache/caching-and-redis.md) — In-memory & optional Redis cache, cache-aside pattern (`wrap`), TTL expiration, and isolated key-value stores.
+
+### ⏰ Background Tasks & Cron Scheduler
+- [Task Scheduler](./tasks/task-scheduler.md) — Cron jobs (`scheduleCron`), human-readable interval loops (`scheduleInterval`), delayed timeouts, pause/resume/cancel controls, and error isolation.
+
+### 🌐 Internationalization (i18n)
+- [Internationalization](./i18n/internationalization.md) — Multi-language support, automatic Discord interaction locale resolution, dictionary file loading, and `ctx.t(...)` interpolation.
+
+### 🩺 Health Checks & Diagnostics
+- [Health Diagnostics & HTTP Probes](./health/health-checks.md) — Gateway status, DB latency, process memory stats, and zero-dependency HTTP server (`/health`, `/live`, `/ready`) for Kubernetes/Docker.
