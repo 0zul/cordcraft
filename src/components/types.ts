@@ -1,0 +1,49 @@
+import type { ButtonContext, ModalContext, SelectMenuContext } from '../core/Context.js';
+
+export type ComponentPattern = string | RegExp;
+
+export interface ButtonDefinition {
+  customId: ComponentPattern;
+  run: (ctx: ButtonContext) => Promise<void> | void;
+}
+
+export interface SelectMenuDefinition {
+  customId: ComponentPattern;
+  run: (ctx: SelectMenuContext) => Promise<void> | void;
+}
+
+export interface ModalDefinition {
+  customId: ComponentPattern;
+  run: (ctx: ModalContext) => Promise<void> | void;
+}
+
+/**
+ * Define an interactive Button component handler.
+ * Supports exact string, parameterized pattern (e.g. `'role:claim:{roleId}'`), or RegExp.
+ */
+export function defineButton(
+  customId: ComponentPattern,
+  run: (ctx: ButtonContext) => Promise<void> | void,
+): ButtonDefinition {
+  return { customId, run };
+}
+
+/**
+ * Define an interactive Select Menu handler (String, User, Role, Channel, Mentionable).
+ */
+export function defineSelectMenu(
+  customId: ComponentPattern,
+  run: (ctx: SelectMenuContext) => Promise<void> | void,
+): SelectMenuDefinition {
+  return { customId, run };
+}
+
+/**
+ * Define a Modal Submission handler.
+ */
+export function defineModal(
+  customId: ComponentPattern,
+  run: (ctx: ModalContext) => Promise<void> | void,
+): ModalDefinition {
+  return { customId, run };
+}
