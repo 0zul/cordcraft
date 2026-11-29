@@ -187,6 +187,15 @@ export class CommandContext {
   getKeyValueStore<V = unknown>(namespace: string): KeyValueStore<V> {
     return this.client.database.getKeyValueStore<V>(namespace);
   }
+
+  // --- Music Shortcuts ---
+  get music() {
+    return this.client.music;
+  }
+
+  get player() {
+    return this.guildId ? this.client.music.getPlayer(this.guildId) : undefined;
+  }
 }
 
 export class ButtonContext {
