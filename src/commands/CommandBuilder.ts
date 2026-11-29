@@ -11,9 +11,11 @@ import {
   type SubcommandGroupDefinition,
 } from './types.js';
 import type { AutocompleteContext, CommandContext } from '../core/Context.js';
+import type { Guard } from '../guards/types.js';
 
 export class SubcommandBuilder {
   private options: ApplicationCommandOptionData[] = [];
+  private guards: Guard<CommandContext>[] = [];
   private handler?: (ctx: CommandContext) => Promise<void> | void;
   private autocompleteHandler?: (ctx: AutocompleteContext) => Promise<void> | void;
 
@@ -21,6 +23,16 @@ export class SubcommandBuilder {
     public readonly name: string,
     public readonly description: string,
   ) {}
+
+  addGuards(...guards: Guard<CommandContext>[]): this {
+    this.guards.push(...guards);
+    return this;
+  }
+
+  addGuard(guard: Guard<CommandContext>): this {
+    this.guards.push(guard);
+    return this;
+  }
 
   addStringOption(
     name: string,
@@ -164,6 +176,7 @@ export class SubcommandBuilder {
     return {
       description: this.description,
       options: this.options as any,
+      guards: this.guards.length > 0 ? this.guards : undefined,
       run: this.handler,
       autocomplete: this.autocompleteHandler,
     };
@@ -203,6 +216,7 @@ export class CommandBuilder {
   private ownerOnly = false;
   private userPermissions?: PermissionResolvable[];
   private botPermissions?: PermissionResolvable[];
+  private guards: Guard<CommandContext>[] = [];
   private options: ApplicationCommandOptionData[] = [];
   private subcommands: Record<string, SubcommandDefinition> = {};
   private groups: Record<string, SubcommandGroupDefinition> = {};
@@ -213,6 +227,16 @@ export class CommandBuilder {
     public readonly name: string,
     public readonly description: string,
   ) {}
+
+  addGuards(...guards: Guard<CommandContext>[]): this {
+    this.guards.push(...guards);
+    return this;
+  }
+
+  addGuard(guard: Guard<CommandContext>): this {
+    this.guards.push(guard);
+    return this;
+  }
 
   setCategory(category: string): this {
     this.category = category;
@@ -417,6 +441,7 @@ export class CommandBuilder {
       ownerOnly: this.ownerOnly,
       userPermissions: this.userPermissions,
       botPermissions: this.botPermissions,
+      guards: this.guards.length > 0 ? this.guards : undefined,
       options: this.options,
       subcommands: hasSubcommands ? this.subcommands : undefined,
       groups: hasGroups ? this.groups : undefined,
