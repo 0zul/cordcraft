@@ -6,16 +6,27 @@ import {
 } from 'discord.js';
 import { DatabaseManager } from '../database/DatabaseManager.js';
 import type { DatabaseConfig } from '../database/types.js';
-import { CommandManager, type DeployOptions, type DeployResult, type DuplicatePolicy } from '../commands/CommandManager.js';
+import {
+  CommandManager,
+  type DeployOptions,
+  type DeployResult,
+  type DuplicatePolicy,
+} from '../commands/CommandManager.js';
 import { EventManager } from '../events/EventManager.js';
 import { ComponentManager } from '../components/ComponentManager.js';
 import { createLogger, type ILogger, type LoggerConfig } from '../utils/Logger.js';
+import { resolveConfig } from '../config/ConfigManager.js';
+import type { AppConfig, DeepPartial } from '../config/types.js';
+import { MusicManager } from '../music/MusicManager.js';
+import type { MusicConfig } from '../music/types.js';
 
 export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
-  /** Discord Gateway intents. Defaults to [Guilds] if omitted */
+  /** Discord Gateway intents. Defaults to [Guilds, GuildVoiceStates] if omitted */
   intents?: ClientOptions['intents'];
-  /** Database configuration (sqlite, postgres, mysql, or mongodb) */
-  database: DatabaseConfig;
+  /** Optional custom or merged app configuration */
+  config?: DeepPartial<AppConfig>;
+  /** Database configuration (defaults to environment or SQLite) */
+  database?: DatabaseConfig;
   /** Discord User IDs that have bot owner / superuser permissions */
   ownerIds?: string[];
   /**
@@ -31,39 +42,77 @@ export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   autoDeployCommands?: boolean | string;
   /** Policy for handling local duplicate command registrations ('warn' | 'ignore' | 'replace' | 'throw') */
   duplicateCommandPolicy?: DuplicatePolicy;
+  /** Music audio nodes and playback configuration (Lavalink / NodeLink) */
+  music?: MusicConfig;
 }
 
 export class BotClient extends Client {
+  public readonly config: AppConfig;
   public readonly database: DatabaseManager;
   public readonly commands: CommandManager;
   public readonly events: EventManager;
   public readonly components: ComponentManager;
+  public readonly music: MusicManager;
   public readonly logger: ILogger;
   public readonly ownerIds: Set<string>;
   private readonly autoDeployConfig?: boolean | string;
 
-  constructor(options: BotClientOptions) {
-    const intents = options.intents ?? [GatewayIntentBits.Guilds];
-    super({ ...options, intents });
+  constructor(options: BotClientOptions = {}) {
+    // 1. Resolve extensive configuration hierarchy
+    const resolvedConfig = resolveConfig({
+      ...options.config,
+      bot: {
+        ownerIds: options.ownerIds,
+        ...options.config?.bot,
+      },
+      database: options.database ?? options.config?.database,
+      logger:
+        typeof options.logger === 'object' && !('info' in options.logger)
+          ? (options.logger as any)
+          : options.config?.logger,
+      commands: {
+        autoDeploy: options.autoDeployCommands ?? options.config?.commands?.autoDeploy,
+        duplicatePolicy:
+          options.duplicateCommandPolicy ?? options.config?.commands?.duplicatePolicy,
+      },
+      music: options.music ?? options.config?.music,
+    });
 
-    this.database = new DatabaseManager(options.database);
+    const defaultIntents = [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildVoiceStates,
+    ];
+    const intents = options.intents ?? resolvedConfig.bot.intents ?? defaultIntents;
+
+    super({ ...options, intents: intents as any });
+
+    this.config = resolvedConfig;
+
+    // 2. Initialize Database Manager
+    this.database = new DatabaseManager(this.config.database);
+
+    // 3. Initialize Command Manager & Deduplication
     this.commands = new CommandManager(this);
-    if (options.duplicateCommandPolicy) {
-      this.commands.setDefaultDuplicatePolicy(options.duplicateCommandPolicy);
+    if (this.config.commands.duplicatePolicy) {
+      this.commands.setDefaultDuplicatePolicy(this.config.commands.duplicatePolicy);
     }
 
+    // 4. Initialize Event & Component Managers
     this.events = new EventManager(this);
     this.components = new ComponentManager(this);
 
-    // Initialize Logger (Pino by default, or custom)
+    // 5. Initialize Logger (Pino by default, or custom)
     if (options.logger && typeof (options.logger as ILogger).info === 'function') {
       this.logger = options.logger as ILogger;
     } else {
-      this.logger = createLogger(options.logger as LoggerConfig | undefined);
+      this.logger = createLogger(this.config.logger);
     }
 
-    this.ownerIds = new Set(options.ownerIds ?? []);
-    this.autoDeployConfig = options.autoDeployCommands;
+    // 6. Initialize Lavalink / NodeLink Music Manager
+    this.music = new MusicManager(this, this.config.music);
+
+    this.ownerIds = new Set(this.config.bot.ownerIds ?? []);
+    this.autoDeployConfig = this.config.commands.autoDeploy;
 
     this.setupInteractionDispatcher();
   }
@@ -90,19 +139,28 @@ export class BotClient extends Client {
         this.logger.error('Unhandled interaction error:', err);
       }
     });
+
+    // Auto-connect music nodes when bot is ready
+    this.once('ready', () => {
+      if (this.music.nodes.size > 0) {
+        this.logger.info(`[Music] Connecting to ${this.music.nodes.size} voice server nodes...`);
+        this.music.connectAll();
+      }
+    });
   }
 
   /**
    * Start the bot:
    * 1. Connects to database (SQLite / PostgreSQL / MySQL / MongoDB)
    * 2. Logs in to Discord
-   * 3. Optionally syncs slash commands (only if changed, skipping duplicates)
+   * 3. Connects to Lavalink / NodeLink voice nodes (if configured)
+   * 4. Optionally syncs slash commands (only if changed, skipping duplicates)
    */
   async start(token?: string): Promise<string> {
-    const botToken = token ?? process.env.DISCORD_TOKEN;
+    const botToken = token ?? this.config.bot.token ?? process.env.DISCORD_TOKEN;
     if (!botToken) {
       throw new Error(
-        'Bot token not provided! Pass it to client.start(token) or set DISCORD_TOKEN environment variable.',
+        'Bot token not provided! Pass it to client.start(token), specify in config.bot.token, or set DISCORD_TOKEN in .env.',
       );
     }
 
@@ -139,10 +197,11 @@ export class BotClient extends Client {
   }
 
   /**
-   * Gracefully stops the bot and disconnects from the database.
+   * Gracefully stops the bot, leaves voice channels, and disconnects from database.
    */
   async stop(): Promise<void> {
     this.logger.info('Shutting down bot...');
+    this.music.disconnectAll();
     this.destroy();
     if (this.database.isConnected()) {
       await this.database.disconnect();
