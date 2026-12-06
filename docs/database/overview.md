@@ -61,3 +61,4 @@ const client = new BotClient({
 1. **Write Once, Run on Any DB**: Whether using SQL or Mongo document store, `repo.find({ coins: { $gte: 100 } })` works identically.
 2. **Built-in Auto Table Creation**: In SQLite, Postgres, and MySQL, tables and JSON columns are automatically provisioned on first use.
 3. **Native Escape Hatch**: Need custom SQL or native MongoDB aggregation? Call `repo.raw()` or `client.database.raw()` at any time to access the underlying driver client directly!
+4. **Simultaneous Multi-Database Allocation**: Connect to multiple databases at once (e.g., PostgreSQL as your primary DB + MongoDB for logs/analytics) and route tables/KV stores declaratively. See [Multi-Database Allocation & Routing](./multi-database-routing.md).

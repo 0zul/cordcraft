@@ -7,7 +7,7 @@
 ## ✨ Features
 
 - 💎 **100% Fully Typed**: Built with strict TypeScript inference for commands, options, events, components, and database models.
-- 🗄️ **Multi-Database Support Out of the Box**: Switch between **MongoDB**, **PostgreSQL**, **MySQL**, and **SQLite** with zero code changes in your bot logic.
+- 🗄️ **Multi-Database Support & Workload Allocation Out of the Box**: Switch between **MongoDB**, **PostgreSQL**, **MySQL**, and **SQLite** with zero code changes — or connect multiple databases simultaneously (e.g., PostgreSQL as your primary DB and MongoDB for logs/analytics) with declarative repository & key-value store routing.
 - 🧠 **Ergonomic Data Layer**:
   - **Typed Repository Pattern**: `findById`, `findOne`, `find`, `create`, `update`, `updateById`, `upsert`, `delete`, `count`.
   - **Filter Operators**: `$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`, `$in`, `$nin`, and `$like`.
@@ -187,6 +187,38 @@ const client = new BotClient({
     dbName: 'discord_bot',
   },
 });
+```
+
+### 5. Simultaneous Multi-Database Allocation (e.g. PostgreSQL + MongoDB)
+Allocate different databases to specific tables, collections, or Key-Value namespaces:
+```typescript
+const client = new BotClient({
+  database: {
+    default: 'main',
+    connections: {
+      main: { driver: 'postgres', connectionString: process.env.DATABASE_URL },
+      analytics: { driver: 'mongodb', uri: process.env.MONGO_URI!, dbName: 'analytics' },
+    },
+    routing: {
+      repositories: {
+        audit_logs: 'analytics',
+        'metrics_*': 'analytics', // wildcard pattern matching
+      },
+      keyValueStores: {
+        guild_settings: 'main',
+        'temp_*': 'analytics',
+      },
+    },
+  },
+});
+
+// Routed automatically based on rules:
+const users = client.database.getRepository('users');           // -> PostgreSQL ('main')
+const logs = client.database.getRepository('audit_logs');       // -> MongoDB ('analytics')
+
+// Or target a specific connection explicitly:
+const mongo = client.database.use('analytics');
+const custom = client.database.getRepository('users', 'analytics');
 ```
 
 ---

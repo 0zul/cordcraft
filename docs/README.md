@@ -22,6 +22,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 
 ### 🗄️ Multi-Database Layer
 - [Database Overview](./database/overview.md) — Switching between SQLite, PostgreSQL, MySQL, and MongoDB with zero code changes.
+- [Multi-Database Allocation & Routing](./database/multi-database-routing.md) — Connect multiple databases simultaneously (e.g., Postgres + MongoDB) and allocate repositories & KV namespaces declaratively.
 - [Type-Safe Repositories](./database/repository.md) — Typed CRUD operations, advanced query operators (`$gte`, `$in`, `$like`), and pagination.
 - [Key-Value Store](./database/key-value-store.md) — Namespace stores for guild settings, user caches, and TTL expiration.
 
