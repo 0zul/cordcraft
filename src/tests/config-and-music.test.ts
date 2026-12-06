@@ -9,6 +9,7 @@ import type { Track } from '../music/types.js';
 describe('Configuration & Environment System', () => {
   test('resolveConfig: provides sensible defaults', () => {
     const config = resolveConfig();
+    assert.ok('driver' in config.database);
     assert.strictEqual(config.database.driver, 'sqlite');
     assert.strictEqual(config.logger.provider, 'pino');
     assert.strictEqual(config.commands.duplicatePolicy, 'warn');
@@ -31,6 +32,7 @@ describe('Configuration & Environment System', () => {
 
     assert.strictEqual(config.bot.prefix, '?');
     assert.deepStrictEqual(config.bot.ownerIds, ['dev_1', 'dev_2']);
+    assert.ok('driver' in config.database);
     assert.strictEqual(config.database.driver, 'postgres');
     assert.strictEqual(config.logger.level, 'debug');
     // Ensure untouched defaults remain
