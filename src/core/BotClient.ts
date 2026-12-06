@@ -5,7 +5,7 @@ import {
   type Interaction,
 } from 'discord.js';
 import { DatabaseManager } from '../database/DatabaseManager.js';
-import type { DatabaseConfig } from '../database/types.js';
+import type { DatabaseSetupConfig } from '../database/types.js';
 import {
   CommandManager,
   type DeployOptions,
@@ -40,8 +40,8 @@ export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   intents?: ClientOptions['intents'];
   /** Optional custom or merged app configuration */
   config?: DeepPartial<AppConfig>;
-  /** Database configuration (defaults to environment or SQLite) */
-  database?: DatabaseConfig;
+  /** Database configuration: single driver config or multi-database allocation config */
+  database?: DatabaseSetupConfig;
   /** Discord User IDs that have bot owner / superuser permissions */
   ownerIds?: string[];
   /**
@@ -214,7 +214,14 @@ export class BotClient extends Client {
       );
     }
 
-    this.logger.info(`Connecting to database (${this.database.driver})...`);
+    if (this.database.isMultiDatabase) {
+      const summary = Object.entries(this.database.getDrivers())
+        .map(([name, driver]) => `${name}: ${driver}`)
+        .join(', ');
+      this.logger.info(`Connecting to databases (${summary})...`);
+    } else {
+      this.logger.info(`Connecting to database (${this.database.driver})...`);
+    }
     await this.database.connect();
     this.logger.info(`Database connected successfully!`);
 
@@ -276,7 +283,7 @@ export class BotClient extends Client {
     this.loader.stopWatching();
     this.music.disconnectAll();
     this.destroy();
-    if (this.database.isConnected()) {
+    if (this.database.getConnectionsInfo().some((c) => c.connected)) {
       await this.database.disconnect();
       this.logger.info('Database disconnected.');
     }

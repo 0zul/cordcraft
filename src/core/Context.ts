@@ -197,12 +197,18 @@ export class CommandContext {
   }
 
   // --- Database Shortcuts ---
-  getRepository<T extends Identifiable, IdType = string | number>(name: string): Repository<T, IdType> {
-    return this.client.database.getRepository<T, IdType>(name);
+  getRepository<T extends Identifiable, IdType = string | number>(
+    name: string,
+    connectionName?: string,
+  ): Repository<T, IdType> {
+    return this.client.database.getRepository<T, IdType>(name, connectionName);
   }
 
-  getKeyValueStore<V = unknown>(namespace: string): KeyValueStore<V> {
-    return this.client.database.getKeyValueStore<V>(namespace);
+  getKeyValueStore<V = unknown>(
+    namespace: string,
+    connectionName?: string,
+  ): KeyValueStore<V> {
+    return this.client.database.getKeyValueStore<V>(namespace, connectionName);
   }
 
   // --- Music Shortcuts ---
@@ -514,12 +520,18 @@ export class UserCommandContext {
     return this.client.database;
   }
 
-  getRepository<T extends Identifiable, IdType = string | number>(name: string): Repository<T, IdType> {
-    return this.client.database.getRepository<T, IdType>(name);
+  getRepository<T extends Identifiable, IdType = string | number>(
+    name: string,
+    connectionName?: string,
+  ): Repository<T, IdType> {
+    return this.client.database.getRepository<T, IdType>(name, connectionName);
   }
 
-  getKeyValueStore<V = unknown>(namespace: string): KeyValueStore<V> {
-    return this.client.database.getKeyValueStore<V>(namespace);
+  getKeyValueStore<V = unknown>(
+    namespace: string,
+    connectionName?: string,
+  ): KeyValueStore<V> {
+    return this.client.database.getKeyValueStore<V>(namespace, connectionName);
   }
 
   // --- Music Shortcuts ---
@@ -639,12 +651,18 @@ export class MessageCommandContext {
     return this.client.database;
   }
 
-  getRepository<T extends Identifiable, IdType = string | number>(name: string): Repository<T, IdType> {
-    return this.client.database.getRepository<T, IdType>(name);
+  getRepository<T extends Identifiable, IdType = string | number>(
+    name: string,
+    connectionName?: string,
+  ): Repository<T, IdType> {
+    return this.client.database.getRepository<T, IdType>(name, connectionName);
   }
 
-  getKeyValueStore<V = unknown>(namespace: string): KeyValueStore<V> {
-    return this.client.database.getKeyValueStore<V>(namespace);
+  getKeyValueStore<V = unknown>(
+    namespace: string,
+    connectionName?: string,
+  ): KeyValueStore<V> {
+    return this.client.database.getKeyValueStore<V>(namespace, connectionName);
   }
 
   // --- Music Shortcuts ---

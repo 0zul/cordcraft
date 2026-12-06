@@ -7,10 +7,18 @@ export interface DiscordHealth {
   users: number;
 }
 
+export interface DatabaseConnectionHealth {
+  status: 'connected' | 'disconnected';
+  driver: string;
+  latencyMs?: number;
+}
+
 export interface DatabaseHealth {
   status: 'connected' | 'disconnected';
   driver: string;
   latencyMs?: number;
+  /** Per-connection health diagnostics when multiple database connections are configured */
+  connections?: Record<string, DatabaseConnectionHealth>;
 }
 
 export interface MemoryHealth {

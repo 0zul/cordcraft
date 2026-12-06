@@ -27,17 +27,55 @@ export class HealthManager {
       users: this.client?.users?.cache?.size ?? 0,
     };
 
-    // 2. Database Check
+    // 2. Database Check (supports both single and multi-database setups)
     let dbStatus: 'connected' | 'disconnected' = 'disconnected';
     let latencyMs: number | undefined;
+    let connectionsHealth:
+      | Record<string, { status: 'connected' | 'disconnected'; driver: string; latencyMs?: number }>
+      | undefined;
 
     if (this.client?.database) {
-      if (this.client.database.isConnected()) {
+      const db = this.client.database;
+      const isMulti = typeof db.isMultiDatabase === 'boolean' && db.isMultiDatabase;
+
+      if (isMulti && typeof db.listConnections === 'function') {
+        connectionsHealth = {};
+        let allConnected = true;
+        let maxLatency = 0;
+
+        for (const connName of db.listConnections()) {
+          const conn = db.use(connName);
+          if (conn.isConnected()) {
+            const start = Date.now();
+            try {
+              await conn.getKeyValueStore('__health__').get('__ping__');
+            } catch {
+              // Latency still recorded on error
+            }
+            const connLatency = Date.now() - start;
+            if (connLatency > maxLatency) maxLatency = connLatency;
+            connectionsHealth[connName] = {
+              status: 'connected',
+              driver: conn.driver,
+              latencyMs: connLatency,
+            };
+          } else {
+            allConnected = false;
+            connectionsHealth[connName] = {
+              status: 'disconnected',
+              driver: conn.driver,
+            };
+          }
+        }
+
+        dbStatus = allConnected ? 'connected' : 'disconnected';
+        latencyMs = allConnected ? maxLatency : undefined;
+      } else if (db.isConnected()) {
         dbStatus = 'connected';
         const start = Date.now();
         try {
           // Attempt a fast ping or simple read
-          await this.client.database.getKeyValueStore('__health__').get('__ping__');
+          await db.getKeyValueStore('__health__').get('__ping__');
           latencyMs = Date.now() - start;
         } catch {
           latencyMs = Date.now() - start;
@@ -49,6 +87,7 @@ export class HealthManager {
       status: dbStatus,
       driver: this.client?.database?.driver ?? 'none',
       latencyMs,
+      ...(connectionsHealth ? { connections: connectionsHealth } : {}),
     };
 
     // 3. Memory & System
