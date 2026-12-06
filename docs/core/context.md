@@ -7,15 +7,15 @@ When an interaction executes, CordCraft wraps the raw Discord.js interaction in 
 | `CommandContext` | Slash Commands (`/command`) | `ctx.getString`, `ctx.getUser`, `ctx.subcommand`, `ctx.subcommandGroup` |
 | `UserCommandContext` | User Context Menus (Right-click User ➔ Apps) | `ctx.targetUser`, `ctx.targetMember` |
 | `MessageCommandContext` | Message Context Menus (Right-click Msg ➔ Apps) | `ctx.targetMessage` |
-| `ButtonContext` | Button clicks | `ctx.customId`, `ctx.params` |
-| `SelectMenuContext` | String / User / Role / Channel Selects | `ctx.values`, `ctx.customId`, `ctx.params` |
-| `ModalContext` | Modal submissions | `ctx.getTextInput`, `ctx.customId`, `ctx.params` |
+| `ButtonContext` | Button clicks | `ctx.interaction.customId`, `ctx.params` |
+| `SelectMenuContext` | String / User / Role / Channel Selects | `ctx.values`, `ctx.interaction.customId`, `ctx.params` |
+| `ModalContext` | Modal submissions | `ctx.getText(customId)`, `ctx.interaction.customId`, `ctx.params` |
 
 ---
 
 ## 🛠️ Common Response Helpers
 
-All contexts inherit high-level response and embed helpers:
+Command contexts (`CommandContext`, `UserCommandContext`, `MessageCommandContext`) include high-level response and embed helpers (`reply`, `deferReply`, `editReply`, `followUp`, `replySuccess`, `replyError`, `replyWarning`, `replyInfo`). Component contexts (`ButtonContext`, `SelectMenuContext`, `ModalContext`) provide `reply`, `deferReply`, `replySuccess`, `replyError` (and `deferUpdate` on buttons and select menus).
 
 ### 1. Preset Embed Replies
 ```typescript
@@ -25,28 +25,30 @@ await ctx.replySuccess('Title', 'Description here...', ephemeral);
 // Error (Red Embed)
 await ctx.replyError('Error Title', 'Something went wrong...', ephemeral);
 
-// Warning (Yellow Embed)
+// Warning (Yellow Embed) — CommandContext, UserCommandContext, MessageCommandContext
 await ctx.replyWarning('Warning', 'Check your parameters.', ephemeral);
 
-// Info (Blue Embed)
+// Info (Blue Embed) — CommandContext, UserCommandContext, MessageCommandContext
 await ctx.replyInfo('Notice', 'Information message.');
 ```
 
-### 2. Custom Embed Fluent Builder
+### 2. Custom Embed Replies
 ```typescript
-await ctx.replyEmbed((embed) =>
-  embed
-    .setTitle('User Statistics')
-    .setColor(0x5865F2)
-    .addFields(
-      { name: 'Level', value: '15', inline: true },
-      { name: 'Balance', value: '5,000 coins', inline: true },
-    )
-    .setThumbnail(ctx.user.displayAvatarURL()),
-);
+import { CustomEmbed } from 'cordcraft';
+
+const embed = new CustomEmbed()
+  .setTitle('User Statistics')
+  .setColor(0x5865F2)
+  .addFields(
+    { name: 'Level', value: '15', inline: true },
+    { name: 'Balance', value: '5,000 coins', inline: true },
+  )
+  .setThumbnail(ctx.user.displayAvatarURL());
+
+await ctx.reply({ embeds: [embed] });
 ```
 
-### 3. One-Line Interactive Pagination
+### 3. One-Line Interactive Pagination (`CommandContext`)
 ```typescript
 const pages = [
   new CustomEmbed().setTitle('Page 1').setDescription('First page content'),
@@ -54,8 +56,8 @@ const pages = [
   new CustomEmbed().setTitle('Page 3').setDescription('Third page content'),
 ];
 
-// Renders an interactive embed with ⏮️ ◀️ ▶️ ⏭️ ⏹️ buttons
-await ctx.paginate(pages, { timeout: 60_000 });
+// Renders an interactive embed with ⏮️ ◀️ ▶️ ⏭️ buttons
+await ctx.paginate(pages, { timeoutMs: 60_000 });
 ```
 
 ---
@@ -80,7 +82,7 @@ const config = await settings.get(ctx.guildId!);
 
 ```typescript
 // Access player for current guild:
-const player = ctx.player; // GuildPlayer instance
+const player = ctx.player; // Player instance
 
 if (player) {
   await player.skip();

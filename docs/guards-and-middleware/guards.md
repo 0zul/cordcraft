@@ -12,7 +12,7 @@ Global middlewares run before **every** command, context menu, and interaction:
 // Maintenance mode or global blacklist
 client.use(async (ctx, next) => {
   const isMaintenance = await client.database.getKeyValueStore('config').get('maintenance');
-  if (isMaintenance && !client.isOwner(ctx.userId)) {
+  if (isMaintenance && !client.isOwner(ctx.user.id)) {
     return ctx.replyWarning('Maintenance', 'The bot is undergoing maintenance.');
   }
 
@@ -44,7 +44,7 @@ export const HasVoted = defineGuard(async (ctx) => {
 
 ## 3. Catalog of Built-in Guards
 
-CordCraft bundles **16 pre-built guards** ready to drop into commands or subcommands:
+CordCraft bundles **22 pre-built guards** ready to drop into commands or subcommands:
 
 ### 📍 Channels & Execution Context
 | Guard | Description |

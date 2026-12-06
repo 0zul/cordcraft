@@ -7,77 +7,93 @@ CordCraft includes a built-in diagnostic and monitoring manager (`HealthManager`
 ## 🌟 Highlights
 
 - **Comprehensive Health Metrics**:
-  - **Discord Gateway**: Connection status (`connected`, `connecting`, `disconnected`), WebSocket ping, guild count, shard status.
-  - **Database Latency**: Active driver, connectivity test, and round-trip query latency (in milliseconds).
-  - **Process Memory**: RSS, Heap Used, Heap Total, and External memory allocations in megabytes.
-  - **Uptime & Node Info**: Process uptime, Node/Bun runtime version, and timestamp.
+  - **Discord Gateway**: Connection status (`connected`, `connecting`, `disconnected`), WebSocket ping (`pingMs`), cached guilds, and cached users.
+  - **Database Latency**: Active driver, connectivity test, round-trip query latency (`latencyMs`), and per-connection health when using multi-database routing.
+  - **Process Memory**: RSS, Heap Used, and Heap Total in megabytes (`rssMB`, `heapUsedMB`, `heapTotalMB`).
+  - **Uptime & Runtime Info**: Process uptime (`uptimeSeconds`), runtime (`bun` or `node`), platform, PID, cache driver, and active task counts.
 - **Embedded Zero-Dependency HTTP Probe**:
-  - `/health` — Full diagnostic JSON payload with HTTP 200 (healthy) or HTTP 503 (unhealthy).
-  - `/live` — Kubernetes liveness probe (checks process responsiveness).
-  - `/ready` — Kubernetes readiness probe (checks Discord gateway readiness).
-- **Custom Health Checkers**: Register domain-specific custom probes (e.g. Redis, internal microservices).
+  - `/health` — Full diagnostic JSON payload with HTTP 200 (`healthy` / `degraded`) or HTTP 503 (`unhealthy`).
+  - `/live` — Kubernetes liveness probe (`text/plain` `OK`).
+  - `/ready` — Kubernetes readiness probe (`text/plain` status; 200 when healthy/degraded, 503 when unhealthy).
+  - `/metrics` — Prometheus metrics scrape endpoint (`text/plain; version=0.0.4; charset=utf-8`).
 
 ---
 
-## ⚙️ Configuration
+## ⚙️ Starting the HTTP Probe Server
 
-Configure the diagnostic HTTP server in your `BotClient` options:
+Call `client.health.listen(...)` after creating your `BotClient`. When `client.stop()` is called, the HTTP server closes gracefully.
 
 ```typescript
 import { BotClient, GatewayIntentBits } from 'cordcraft';
 
 const client = new BotClient({
   intents: [GatewayIntentBits.Guilds],
-  health: {
-    enabled: true,
-    port: 8080,
-    host: '0.0.0.0', // optional (default '0.0.0.0')
-    endpoint: '/health', // optional (default '/health')
-  },
 });
-```
 
-When the client starts (`client.start(...)`), the HTTP health probe starts automatically. When `client.stop()` is called, it closes gracefully.
+// Start on port 8080 (or pass options for custom host/path)
+client.health.listen({
+  port: 8080,
+  host: '0.0.0.0', // optional (default '0.0.0.0')
+  path: '/health', // optional (default '/health')
+});
+
+await client.start(process.env.DISCORD_TOKEN);
+```
 
 ---
 
 ## 🌐 HTTP Endpoints
 
 ### 1. `GET /health`
-Returns the complete status of all subsystems.
+Returns the complete diagnostic JSON report (`HTTP 200` when `healthy` or `degraded`, `HTTP 503` when `unhealthy`).
 
 **Example Response (`HTTP 200 OK`):**
 ```json
 {
   "status": "healthy",
-  "uptime": 3600.42,
   "timestamp": "2026-11-29T19:00:00.000Z",
-  "discord": {
-    "status": "connected",
-    "ping": 42,
-    "guilds": 150,
-    "user": "CordCraftBot#1234",
-    "shards": 1
-  },
-  "database": {
-    "status": "connected",
-    "driver": "postgres",
-    "latency": 3.8
-  },
-  "memory": {
-    "rss": "85.24 MB",
-    "heapUsed": "48.12 MB",
-    "heapTotal": "62.50 MB"
-  },
-  "custom": {}
+  "uptimeSeconds": 3600,
+  "checks": {
+    "discord": {
+      "status": "connected",
+      "pingMs": 42,
+      "guilds": 150,
+      "users": 12400
+    },
+    "database": {
+      "status": "connected",
+      "driver": "postgres",
+      "latencyMs": 4
+    },
+    "memory": {
+      "rssMB": 85.24,
+      "heapUsedMB": 48.12,
+      "heapTotalMB": 62.5
+    },
+    "system": {
+      "runtime": "node",
+      "platform": "linux",
+      "pid": 12345
+    },
+    "cache": {
+      "driver": "memory"
+    },
+    "tasks": {
+      "total": 2,
+      "running": 2
+    }
+  }
 }
 ```
 
 ### 2. `GET /live`
-Lightweight probe returning `{"status":"ok"}`. Useful for Kubernetes Liveness probes to detect process deadlocks.
+Lightweight probe returning `text/plain` body `OK` (`HTTP 200`). Useful for Kubernetes Liveness probes to detect process deadlocks.
 
 ### 3. `GET /ready`
-Readiness probe verifying that the Discord client is logged in and connected to the gateway. Returns `HTTP 200` when ready, or `HTTP 503` if still connecting/disconnected.
+Readiness probe running `client.health.check()` to verify that both Discord and the database are connected. Returns `text/plain` with the current status (`HTTP 200` for `healthy`/`degraded`, `HTTP 503` for `unhealthy`).
+
+### 4. `GET /metrics`
+Returns Prometheus-formatted metrics from `client.metrics.toPrometheusText()`.
 
 ---
 
@@ -98,29 +114,13 @@ export const statsCommand = defineCommand({
       '📊 System Diagnostics',
       [
         `**Status**: ${health.status.toUpperCase()}`,
-        `**Discord WS**: ${health.discord.ping}ms (${health.discord.status})`,
-        `**Database**: ${health.database.latency}ms (${health.database.driver})`,
-        `**Memory RSS**: ${health.memory.rss}`,
-        `**Heap Used**: ${health.memory.heapUsed}`,
-        `**Uptime**: ${Math.floor(health.uptime / 60)} minutes`,
-      ].join('\n')
+        `**Discord WS**: ${health.checks.discord.pingMs}ms (${health.checks.discord.status})`,
+        `**Database**: ${health.checks.database.latencyMs ?? 'N/A'}ms (${health.checks.database.driver})`,
+        `**Memory RSS**: ${health.checks.memory.rssMB} MB`,
+        `**Heap Used**: ${health.checks.memory.heapUsedMB} MB`,
+        `**Uptime**: ${Math.floor(health.uptimeSeconds / 60)} minutes`,
+      ].join('\n'),
     );
   },
-});
-```
-
----
-
-## 🛠️ Adding Custom Health Checks
-
-Register custom health checks to monitor external APIs or queues:
-
-```typescript
-client.health.registerCheck('redis', async () => {
-  const isHealthy = await myRedisClient.ping() === 'PONG';
-  return {
-    healthy: isHealthy,
-    details: { service: 'Redis Cache' },
-  };
 });
 ```

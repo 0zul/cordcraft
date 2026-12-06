@@ -69,8 +69,8 @@ export const GiveCoinsCommand = defineCommand({
 | `ctx.getNumber(name, required?)` | `number` / `number \| null` | Resolves float / double argument |
 | `ctx.getBoolean(name, required?)` | `boolean` / `boolean \| null` | Resolves boolean argument |
 | `ctx.getUser(name, required?)` | `User` / `User \| null` | Resolves Discord User |
-| `ctx.getMember(name, required?)` | `GuildMember` / `null` | Resolves server GuildMember |
-| `ctx.getChannel(name, required?)` | `Channel` / `null` | Resolves Discord Channel |
+| `ctx.getMember(name)` | `GuildMember \| null` | Resolves server GuildMember |
+| `ctx.getChannel(name, required?)` | `GuildBasedChannel` / `GuildBasedChannel \| null` | Resolves Discord Channel |
 | `ctx.getRole(name, required?)` | `Role` / `null` | Resolves Discord Role |
 | `ctx.getAttachment(name, required?)`| `Attachment` / `null` | Resolves uploaded file |
 

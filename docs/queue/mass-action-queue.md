@@ -9,7 +9,7 @@ Discord strictly enforces rate limits on bulk REST API calls (such as adding rol
 - **Concurrency Control**: Limit simultaneous REST calls (`concurrency: 2`).
 - **Inter-Task Spacing**: Enforce pacing delays (`delayBetweenTasksMs: 50`) to avoid token-bucket burst limits.
 - **Auto-Retry & Backoff**: Automatically handles HTTP 429 rate limit `retry_after` headers and network timeouts with exponential backoff.
-- **Real-Time Progress Tracking**: Emits `progress` events with percentage, item, and index.
+- **Real-Time Progress Tracking**: Emits `progress` events with `completed`, `total`, `percentage`, `item`, and `result`.
 - **Queue Controls**: Pause, resume, clear, or await completion (`drain()`).
 
 ---
@@ -19,7 +19,7 @@ Discord strictly enforces rate limits on bulk REST API calls (such as adding rol
 Assign a role to hundreds of users without getting rate-limited:
 
 ```typescript
-import { defineCommand, MassActionQueue } from 'cordcraft';
+import { defineCommand, MassActionQueue, CustomEmbed } from 'cordcraft';
 
 export const GiveRoleAllCommand = defineCommand({
   name: 'giveroleall',
@@ -51,7 +51,9 @@ export const GiveRoleAllCommand = defineCommand({
       await member.roles.add(role.id, 'Mass role command');
     });
 
-    await ctx.followUpSuccess('Done!', `Assigned ${role.name} to ${memberList.length} members!`);
+    await ctx.followUp({
+      embeds: [CustomEmbed.success('Done!', `Assigned ${role.name} to ${memberList.length} members!`)],
+    });
   },
 });
 ```

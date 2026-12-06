@@ -9,7 +9,7 @@ Context menus allow users to right-click a Discord user or message and run actio
 Triggered by right-clicking on any member or user in a Discord server or DM.
 
 ```typescript
-import { defineUserCommand } from 'cordcraft';
+import { defineUserCommand, CustomEmbed } from 'cordcraft';
 
 export const UserProfileCommand = defineUserCommand({
   name: 'View Profile',
@@ -20,16 +20,16 @@ export const UserProfileCommand = defineUserCommand({
     const user = ctx.targetUser;
     const member = ctx.targetMember;
 
-    await ctx.replyEmbed((e) =>
-      e
-        .setTitle(`${user.username}'s Profile`)
-        .setThumbnail(user.displayAvatarURL())
-        .addFields(
-          { name: 'User ID', value: user.id, inline: true },
-          { name: 'Account Created', value: user.createdAt.toLocaleDateString(), inline: true },
-          { name: 'Joined Server', value: member?.joinedAt?.toLocaleDateString() ?? 'N/A', inline: true },
-        ),
-    );
+    const embed = new CustomEmbed()
+      .setTitle(`${user.username}'s Profile`)
+      .setThumbnail(user.displayAvatarURL())
+      .addFields(
+        { name: 'User ID', value: user.id, inline: true },
+        { name: 'Account Created', value: user.createdAt.toLocaleDateString(), inline: true },
+        { name: 'Joined Server', value: member?.joinedAt?.toLocaleDateString() ?? 'N/A', inline: true },
+      );
+
+    await ctx.reply({ embeds: [embed] });
   },
 });
 ```
@@ -52,7 +52,7 @@ export const BookmarkCommand = defineMessageCommand({
     // Save to user bookmarks in database
     const bookmarks = ctx.getRepository('bookmarks');
     await bookmarks.create({
-      userId: ctx.userId,
+      userId: ctx.user.id,
       messageId: msg.id,
       content: msg.content,
       authorTag: msg.author.tag,

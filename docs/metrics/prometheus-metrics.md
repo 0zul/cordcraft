@@ -6,29 +6,32 @@ CordCraft includes a built-in, zero-dependency Prometheus metrics collector and 
 
 ## 🌟 Standard Bot Metrics
 
-The framework automatically instruments and tracks critical metrics out of the box:
+The registry pre-registers 6 standard bot metrics. Command execution counters and durations are updated automatically by `CommandManager`; the remaining gauges are ready for you to update from a periodic task or event listener:
 
-| Metric Name | Type | Labels | Description |
-| :--- | :--- | :--- | :--- |
-| `cordcraft_commands_total` | Counter | `command`, `status` | Total executed commands (`status="success"` or `"error"`) |
-| `cordcraft_command_duration_seconds` | Histogram | `command` | Command execution latency in seconds |
-| `cordcraft_gateway_ping_ms` | Gauge | — | Current Discord WebSocket heartbeat latency in milliseconds |
-| `cordcraft_guilds_count` | Gauge | — | Total number of servers the bot currently resides in |
-| `cordcraft_users_count` | Gauge | — | Total number of cached users |
-| `cordcraft_database_latency_ms` | Gauge | `driver` | Round-trip database query latency in milliseconds |
+| Metric Name | Type | Labels | Tracking | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| `cordcraft_commands_total` | Counter | `command`, `status` | Automatic | Total executed commands (`status="success"` or `"error"`) |
+| `cordcraft_command_duration_seconds` | Histogram | `command` | Automatic | Command execution latency in seconds |
+| `cordcraft_gateway_ping_ms` | Gauge | — | Manual | Current Discord WebSocket heartbeat latency in milliseconds |
+| `cordcraft_guilds_count` | Gauge | — | Manual | Total number of servers the bot currently resides in |
+| `cordcraft_users_count` | Gauge | — | Manual | Total number of cached users |
+| `cordcraft_database_latency_ms` | Gauge | `driver` | Manual | Round-trip database query latency in milliseconds |
 
 ---
 
 ## 🌐 Scraping with Prometheus
 
-Enable the HTTP probe server in `BotClient`:
+Start the embedded HTTP probe server via `client.health.listen(...)`:
 
 ```typescript
-const client = new BotClient({
-  health: {
-    enabled: true,
-    port: 8080,
-  },
+const client = new BotClient();
+client.health.listen(8080);
+
+// Optional: keep runtime gauges updated periodically
+client.tasks.interval('update-metrics', '15s', () => {
+  client.metrics.gatewayPingMs.set(client.ws.ping);
+  client.metrics.guildsCount.set(client.guilds.cache.size);
+  client.metrics.usersCount.set(client.users.cache.size);
 });
 ```
 

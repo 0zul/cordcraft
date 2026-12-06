@@ -18,7 +18,7 @@ CordCraft provides a streamlined UI toolkit featuring **SmartEmbed**, **Markdown
 Say goodbye to manually creating custom IDs and separate component files for simple confirmations:
 
 ```typescript
-import { defineCommand, InlineButton, InlineActionRow } from 'cordcraft';
+import { defineCommand, InlineActionRow, SmartEmbed } from 'cordcraft';
 
 export const DeleteAccountCommand = defineCommand({
   name: 'deleteaccount',
@@ -35,7 +35,10 @@ export const DeleteAccountCommand = defineCommand({
         maxUses: 1,
         onClick: async (btnCtx) => {
           await ctx.client.database.getRepository('users').deleteById(ctx.user.id);
-          await btnCtx.updateSuccess('Account Deleted', 'Your profile and currency have been wiped.');
+          await btnCtx.interaction.update({
+            embeds: [SmartEmbed.success('Account Deleted', 'Your profile and currency have been wiped.')],
+            components: [],
+          });
         },
       },
       // Cancel Button
@@ -45,7 +48,10 @@ export const DeleteAccountCommand = defineCommand({
         authorIdOnly: ctx.user.id,
         maxUses: 1,
         onClick: async (btnCtx) => {
-          await btnCtx.updateInfo('Cancelled', 'No changes were made.');
+          await btnCtx.interaction.update({
+            embeds: [SmartEmbed.info('Cancelled', 'No changes were made.')],
+            components: [],
+          });
         },
       }
     );

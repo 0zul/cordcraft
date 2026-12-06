@@ -11,8 +11,8 @@ Configure voice nodes in `BotClient`:
 ```typescript
 const client = new BotClient({
   music: {
-    defaultSearchEngine: 'youtube', // 'youtube' | 'soundcloud' | 'spotify'
-    autoResume: true,
+    defaultSearchSource: 'youtube', // 'youtube' | 'soundcloud' | 'spotify'
+    autoLeaveOnEmpty: true,
     nodes: [
       {
         name: 'primary-node',
@@ -36,24 +36,27 @@ Inside any command handler with `ctx`:
 // 1. Get or create a player for this guild
 const player = client.music.createPlayer({
   guildId: ctx.guildId!,
-  voiceChannelId: ctx.member.voice.channelId!,
+  voiceChannelId: ctx.member!.voice.channelId!,
   textChannelId: ctx.channelId,
-  deaf: true,
+  selfDeaf: true,
 });
 
 // 2. Search for tracks
 const searchResult = await client.music.search('Never Gonna Give You Up', {
   source: 'youtube',
-  requester: ctx.user,
 });
 
-if (searchResult.loadType === 'playlist') {
-  player.queue.add(...searchResult.tracks);
-  await ctx.replySuccess('Playlist Queued', `Added ${searchResult.tracks.length} tracks.`);
-} else if (searchResult.tracks.length > 0) {
-  const track = searchResult.tracks[0]!;
+if (searchResult.loadType === 'playlist' && searchResult.data) {
+  const tracks = searchResult.data.tracks;
+  player.queue.add(tracks);
+  await ctx.replySuccess('Playlist Queued', `Added ${tracks.length} tracks.`);
+} else if (searchResult.loadType === 'search' && searchResult.data.length > 0) {
+  const track = searchResult.data[0]!;
   player.queue.add(track);
-  await ctx.replySuccess('Track Queued', `Added **${track.title}** to the queue.`);
+  await ctx.replySuccess('Track Queued', `Added **${track.info.title}** to the queue.`);
+} else if (searchResult.loadType === 'track' && searchResult.data) {
+  player.queue.add(searchResult.data);
+  await ctx.replySuccess('Track Queued', `Added **${searchResult.data.info.title}** to the queue.`);
 }
 
 // 3. Start playback if not already playing
@@ -79,8 +82,8 @@ await player.setVolume(75);
 // Seeking
 await player.seek(30_000); // jump to 30 seconds
 
-// Loop Modes ('off' | 'track' | 'queue')
-player.setLoopMode('track');
+// Loop Modes ('none' | 'track' | 'queue')
+player.setLoop('track');
 
 // Filters & Audio Effects
 await player.setFilters({

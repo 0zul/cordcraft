@@ -374,22 +374,19 @@ CordCraft lets you declare subcommands and subcommand groups directly in `define
 export const ConfigCommand = defineCommand({
   name: 'config',
   description: 'Manage guild configuration',
-  subcommands: [
-    {
-      name: 'view',
+  subcommands: {
+    view: {
       description: 'View current server configuration',
       run: async (ctx) => {
         await ctx.reply('Here is your server configuration...');
       },
     },
-  ],
-  groups: [
-    {
-      name: 'roles',
+  },
+  groups: {
+    roles: {
       description: 'Manage role settings',
-      subcommands: [
-        {
-          name: 'add',
+      subcommands: {
+        add: {
           description: 'Add an autorole',
           options: [
             {
@@ -404,9 +401,9 @@ export const ConfigCommand = defineCommand({
             await ctx.replySuccess('Role Added', `Autorole set to ${role.name}`);
           },
         },
-      ],
+      },
     },
-  ],
+  },
 });
 ```
 
@@ -438,7 +435,7 @@ Context menus allow users to right-click a user or a message in Discord and trig
 
 ### User Context Menu (`defineUserCommand`)
 ```typescript
-import { defineUserCommand } from 'cordcraft';
+import { defineUserCommand, CustomEmbed } from 'cordcraft';
 
 export const UserInfoCommand = defineUserCommand({
   name: 'View Profile',
@@ -448,15 +445,15 @@ export const UserInfoCommand = defineUserCommand({
     const user = ctx.targetUser;
     const member = ctx.targetMember;
 
-    await ctx.replyEmbed((e) =>
-      e
-        .setTitle(`${user.username}'s Profile`)
-        .setThumbnail(user.displayAvatarURL())
-        .addFields(
-          { name: 'User ID', value: user.id, inline: true },
-          { name: 'Joined', value: member?.joinedAt?.toLocaleDateString() ?? 'N/A', inline: true },
-        ),
-    );
+    const embed = new CustomEmbed()
+      .setTitle(`${user.username}'s Profile`)
+      .setThumbnail(user.displayAvatarURL())
+      .addFields(
+        { name: 'User ID', value: user.id, inline: true },
+        { name: 'Joined', value: member?.joinedAt?.toLocaleDateString() ?? 'N/A', inline: true },
+      );
+
+    await ctx.reply({ embeds: [embed] });
   },
 });
 ```
@@ -513,7 +510,7 @@ Run logic across every interaction (e.g. logging, maintenance mode, global black
 client.use(async (ctx, next) => {
   // Check global maintenance mode
   const isMaintenance = await client.database.getKeyValueStore('settings').get('maintenance');
-  if (isMaintenance && !client.isOwner(ctx.userId)) {
+  if (isMaintenance && !client.isOwner(ctx.user.id)) {
     return ctx.replyWarning('Maintenance', 'The bot is undergoing scheduled maintenance.');
   }
 
@@ -889,18 +886,18 @@ Run recurring background jobs without external dependencies:
 
 ```typescript
 // Cron job: run every day at midnight
-client.tasks.scheduleCron('daily-cleanup', '0 0 * * *', async () => {
+client.tasks.schedule('daily-cleanup', '0 0 * * *', async () => {
   client.logger.info('Performing daily database maintenance...');
   await client.database.getRepository('temp_codes').delete({ expiresAt: { $lt: new Date() } });
 });
 
 // Human-readable interval: update presence every 5 minutes
-client.tasks.scheduleInterval('update-presence', '5m', async () => {
+client.tasks.interval('update-presence', '5m', async () => {
   client.user?.setActivity(`${client.guilds.cache.size} servers!`);
-}, { runOnInit: true });
+}, { runImmediately: true });
 
 // One-off timeout
-client.tasks.scheduleTimeout('delayed-alert', '30s', async () => {
+client.tasks.after('delayed-alert', '30s', async () => {
   client.logger.info('30 seconds elapsed!');
 });
 ```
@@ -916,7 +913,7 @@ Speak your users' native language automatically:
 const client = new BotClient({
   i18n: {
     defaultLocale: 'en-US',
-    localesPath: './locales', // loads ./locales/en-US.json, ./locales/es-ES.json, etc.
+    localesDir: './locales', // loads ./locales/en-US.json, ./locales/es-ES.json, etc.
   },
 });
 
@@ -939,18 +936,15 @@ export const pingCommand = defineCommand({
 Ship to Kubernetes, Docker, or Cloud Run with production-ready health checks:
 
 ```typescript
-const client = new BotClient({
-  health: {
-    enabled: true,
-    port: 8080, // Embedded HTTP server (node:http)
-    endpoint: '/health',
-  },
-});
+const client = new BotClient();
+
+// Start embedded HTTP probe server (node:http); closes automatically on client.stop()
+client.health.listen({ port: 8080, path: '/health' });
 
 // Serves:
 // GET /health  -> Full diagnostic JSON (Discord ws ping, DB latency, memory RSS/heap, uptime)
 // GET /live    -> 200 OK (Kubernetes liveness probe)
-// GET /ready   -> 200 OK when Discord WS is connected; 503 Service Unavailable otherwise
+// GET /ready   -> 200 OK when Discord WS & DB are connected; 503 Service Unavailable otherwise
 // GET /metrics -> Prometheus metrics scrape format
 ```
 
@@ -968,7 +962,7 @@ export const ConfirmCommand = defineCommand({
   description: 'Server wipe test with confirmation',
   run: async (ctx) => {
     const embed = SmartEmbed.warning('Dangerous Action', 'Do you wish to proceed?')
-      .addFieldIf(ctx.inGuild(), 'Server', Markdown.bold(ctx.guild!.name));
+      .addFieldIf(Boolean(ctx.guild), 'Server', Markdown.bold(ctx.guild?.name ?? 'DM'));
 
     // Inline action row with auto-expiring callbacks
     const row = InlineActionRow.buttons(
@@ -979,7 +973,10 @@ export const ConfirmCommand = defineCommand({
         authorIdOnly: ctx.user.id, // Only command author can click
         maxUses: 1,
         onClick: async (btnCtx) => {
-          await btnCtx.updateSuccess('Confirmed', 'Action was carried out.');
+          await btnCtx.interaction.update({
+            embeds: [SmartEmbed.success('Confirmed', 'Action was carried out.')],
+            components: [],
+          });
         },
       },
       {
@@ -988,7 +985,10 @@ export const ConfirmCommand = defineCommand({
         authorIdOnly: ctx.user.id,
         maxUses: 1,
         onClick: async (btnCtx) => {
-          await btnCtx.updateInfo('Cancelled', 'Action aborted.');
+          await btnCtx.interaction.update({
+            embeds: [SmartEmbed.info('Cancelled', 'Action aborted.')],
+            components: [],
+          });
         },
       }
     );

@@ -38,7 +38,7 @@ const client = new BotClient({
 
   // Music Voice Engine (Lavalink / NodeLink)
   music: {
-    defaultSearchEngine: 'youtube',
+    defaultSearchSource: 'youtube',
     nodes: [
       {
         name: 'main-node',

@@ -19,7 +19,7 @@ const client = new BotClient({
 
 | Policy | Behavior |
 | :--- | :--- |
-| `'warn'` | Logs a warning and replaces the existing registration. |
+| `'warn'` | Logs a warning and keeps the existing registration, skipping the duplicate. |
 | `'ignore'` | Silently ignores the duplicate registration, keeping the original. |
 | `'replace'` | Silently overwrites the existing command with the new definition. |
 | `'throw'` | Throws an error, preventing the bot from starting. |

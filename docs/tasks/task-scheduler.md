@@ -20,7 +20,7 @@ Schedule periodic tasks using standard cron expressions:
 
 ```typescript
 // Run every midnight to clean expired records
-client.tasks.scheduleCron(
+client.tasks.schedule(
   'cleanup-expired-codes',
   '0 0 * * *',
   async () => {
@@ -31,7 +31,7 @@ client.tasks.scheduleCron(
     });
   },
   {
-    runOnInit: false, // Run once immediately on bot startup
+    runImmediately: false, // Run once immediately on registration
   }
 );
 ```
@@ -56,7 +56,7 @@ Run recurring tasks at fixed time intervals using intuitive duration strings:
 
 ```typescript
 // Update bot presence every 5 minutes
-client.tasks.scheduleInterval(
+client.tasks.interval(
   'update-presence',
   '5m', // supports '15s', '1m', '2h', '1d', or ms number
   async () => {
@@ -67,7 +67,7 @@ client.tasks.scheduleInterval(
       type: 3, // WATCHING
     });
   },
-  { runOnInit: true }
+  { runImmediately: true }
 );
 ```
 
@@ -79,7 +79,7 @@ Schedule one-time tasks to run after a specified duration:
 
 ```typescript
 // Schedule a reminder after 10 minutes
-client.tasks.scheduleTimeout('reminder-1234', '10m', async () => {
+client.tasks.after('reminder-1234', '10m', async () => {
   const channel = await client.channels.fetch('CHANNEL_ID');
   if (channel?.isTextBased()) {
     await channel.send('⏰ Reminder: Check the deployment status!');
@@ -97,7 +97,7 @@ Retrieve status and control tasks programmatically:
 // List all registered tasks
 const tasks = client.tasks.list();
 for (const task of tasks) {
-  console.log(`Task: ${task.id} (${task.type}) - Running: ${task.running}`);
+  console.log(`Task: ${task.id} (${task.type}) - Status: ${task.status}`);
 }
 
 // Inspect a specific task

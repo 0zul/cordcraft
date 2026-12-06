@@ -27,7 +27,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 - [Key-Value Store](./database/key-value-store.md) — Namespace stores for guild settings, user caches, and TTL expiration.
 
 ### 🛡️ Guards & Middleware Pipeline
-- [Guards & Middleware](./guards-and-middleware/guards.md) — Global middlewares (`client.use`), custom guards (`defineGuard`), and the catalog of **16 built-in guards** with dynamic database resolvers.
+- [Guards & Middleware](./guards-and-middleware/guards.md) — Global middlewares (`client.use`), custom guards (`defineGuard`), and the catalog of **22 built-in guards** with dynamic database resolvers.
 
 ### 📂 File-System Module Loader
 - [Module Loader & Hot-Reloading](./loader/module-loader.md) — Recursive autoloading for commands, events, components, and zero-restart hot-reloading in dev.
@@ -42,7 +42,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 - [Caching & Redis Layer](./cache/caching-and-redis.md) — In-memory & optional Redis cache, cache-aside pattern (`wrap`), TTL expiration, and isolated key-value stores.
 
 ### ⏰ Background Tasks & Cron Scheduler
-- [Task Scheduler](./tasks/task-scheduler.md) — Cron jobs (`scheduleCron`), human-readable interval loops (`scheduleInterval`), delayed timeouts, pause/resume/cancel controls, and error isolation.
+- [Task Scheduler](./tasks/task-scheduler.md) — Cron jobs (`schedule`), human-readable interval loops (`interval`), delayed timeouts (`after`), pause/resume/cancel controls, and error isolation.
 
 ### 🌐 Internationalization (i18n)
 - [Internationalization](./i18n/internationalization.md) — Multi-language support, automatic Discord interaction locale resolution, dictionary file loading, and `ctx.t(...)` interpolation.

@@ -49,7 +49,7 @@ import { defineModal } from 'cordcraft';
 
 export const FeedbackModal = defineModal('modal:feedback:{ticketId}', async (ctx) => {
   const ticketId = ctx.params.ticketId;
-  const feedbackText = ctx.getTextInput('feedback_input');
+  const feedbackText = ctx.getText('feedback_input');
 
   await ctx.replySuccess('Feedback Submitted', `Thank you for your feedback on ticket #${ticketId}!`, true);
 });
@@ -68,9 +68,9 @@ const pages = [
   new CustomEmbed().setTitle('Leaderboard - Page 3').setDescription('5. Eve - 3,400\n6. Frank - 1,200'),
 ];
 
-// Spawns ⏮️ ◀️ ▶️ ⏭️ ⏹️ buttons and manages state automatically
+// Spawns ⏮️ ◀️ ▶️ ⏭️ buttons and manages state automatically
 await ctx.paginate(pages, {
-  timeout: 60_000, // disables buttons after 60s
+  timeoutMs: 60_000, // disables buttons after 60s
   ephemeral: false,
 });
 ```

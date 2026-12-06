@@ -36,9 +36,10 @@ Configure logging in `BotClient` or `.env`:
 ```typescript
 const client = new BotClient({
   logger: {
-    level: 'debug', // 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'
-    pretty: true,   // Colorized pretty output
-    tag: 'MyBot',   // Root tag name
+    provider: 'pino', // 'pino' | 'console'
+    level: 'debug',   // 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal'
+    colorize: true,   // Colorized pretty output
+    tag: 'MyBot',     // Root tag name
   },
 });
 ```

@@ -22,8 +22,9 @@ await settings.set(ctx.guildId!, {
   welcomeChannelId: '9876543210',
 });
 
-// 2. Set temporary value with 1-hour expiration (TTL)
-await settings.set('user:temp:123', { step: 2 }, 3600);
+// 2. Set temporary value with 1-hour expiration (TTL) in another typed namespace
+const wizardState = ctx.getKeyValueStore<{ step: number }>('onboarding_wizard');
+await wizardState.set(ctx.user.id, { step: 2 }, 3600);
 
 // 3. Get value
 const config = await settings.get(ctx.guildId!);

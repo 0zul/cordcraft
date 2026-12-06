@@ -52,7 +52,8 @@ When moderation actions occur (a member is kicked, banned, or a channel is delet
 `AuditLogMatcher` handles the asynchronous delay and retries safely:
 
 ```typescript
-import { defineEvent, AuditLogEvent } from 'cordcraft';
+import { AuditLogEvent } from 'discord.js';
+import { defineEvent } from 'cordcraft';
 
 export const GuildBanAddEvent = defineEvent('guildBanAdd', async (client, ban) => {
   // Find who banned the user with automatic retry & race-condition protection

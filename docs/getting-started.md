@@ -48,7 +48,7 @@ DISCORD_OWNER_IDS=123456789012345678
 
 # Database Selection (sqlite, postgres, mysql, mongodb)
 DB_DRIVER=sqlite
-DB_FILENAME=./bot.sqlite
+SQLITE_FILE=./bot.sqlite
 
 # Logging
 LOG_LEVEL=info
