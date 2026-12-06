@@ -1,5 +1,6 @@
 import type { AppConfig, DeepPartial } from './types.js';
 import { loadConfigFromEnv } from './envLoader.js';
+import { isMultiDatabaseConfig } from '../database/types.js';
 
 const DEFAULT_CONFIG: AppConfig = {
   bot: {
@@ -28,6 +29,26 @@ function deepMerge<T extends Record<string, any>>(target: T, source?: Record<str
 
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined) continue;
+
+    // Prevent leaking incompatible driver/multi-db fields when overriding database configuration
+    if (key === 'database' && value !== null && typeof value === 'object') {
+      const targetDb = target[key];
+      const sourceIsMulti = isMultiDatabaseConfig(value);
+      const targetIsMulti = isMultiDatabaseConfig(targetDb);
+
+      if (
+        sourceIsMulti ||
+        targetIsMulti ||
+        (typeof targetDb === 'object' &&
+          targetDb !== null &&
+          'driver' in value &&
+          'driver' in targetDb &&
+          value.driver !== targetDb.driver)
+      ) {
+        result[key] = value;
+        continue;
+      }
+    }
 
     if (
       value !== null &&
