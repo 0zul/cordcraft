@@ -862,21 +862,21 @@ export const LeaderboardCommand = defineCommand({
 Accelerate your bot with `client.cache`:
 
 ```typescript
-// 1. Cache-Aside pattern: query DB only when cache misses
-const topUsers = await client.cache.wrap('leaderboard:top10', async () => {
-  return await client.database.getRepository('users').find({}, { sort: { xp: 'desc' }, limit: 10 });
-}, 60); // 60s TTL
+// 1. Cache-Aside pattern: wrap(key, ttlSeconds, fn) queries the DB only on a cache miss
+const topUsers = await client.cache.wrap('leaderboard:top10', 60, () =>
+  client.database.getRepository('users').find({}, { sort: { xp: 'desc' }, limit: 10 }),
+);
 
 // 2. Direct key-value operations with TTL
 await client.cache.set('session:user_123', { token: 'xyz' }, 300);
 const session = await client.cache.get('session:user_123');
 
-// 3. Optional Redis backend (gracefully falls back to memory if unconfigured)
+// 3. Optional Redis backend (falls back to memory if ioredis/Redis is unavailable)
 const client = new BotClient({
   cache: {
     driver: 'redis',
-    redis: { host: '127.0.0.1', port: 6379, password: process.env.REDIS_PASS },
-    defaultTtl: 300,
+    defaultTTL: 300,
+    redis: { host: '127.0.0.1', port: 6379, password: process.env.REDIS_PASS, keyPrefix: 'mybot:' },
   },
 });
 ```
