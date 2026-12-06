@@ -226,6 +226,11 @@ export class BotClient extends Client {
     this.logger.info(`Database connected successfully!`);
 
     await this.cache.connect();
+    if (this.cache.usingFallback) {
+      this.logger.warn(
+        '[Cache] Redis is configured but unavailable (is "ioredis" installed and the server reachable?). Falling back to in-memory cache.',
+      );
+    }
 
     this.logger.info('Logging in to Discord...');
     const loggedInToken = await this.login(botToken);
