@@ -12,6 +12,7 @@ import {
   type InteractionResponse,
   type Message,
   type MessagePayload,
+  type MessageReplyOptions,
   type ModalBuilder,
   type ModalSubmitInteraction,
   type Role,
@@ -700,6 +701,132 @@ export class MessageCommandContext {
     return this.client.database;
   }
 
+  getRepository<T extends Identifiable, IdType = string | number>(
+    name: string,
+    connectionName?: string,
+  ): Repository<T, IdType> {
+    return this.client.database.getRepository<T, IdType>(name, connectionName);
+  }
+
+  getKeyValueStore<V = unknown>(
+    namespace: string,
+    connectionName?: string,
+  ): KeyValueStore<V> {
+    return this.client.database.getKeyValueStore<V>(namespace, connectionName);
+  }
+
+  // --- Music Shortcuts ---
+  get music() {
+    return this.client.music;
+  }
+
+  get player() {
+    return this.guildId ? this.client.music.getPlayer(this.guildId) : undefined;
+  }
+
+  // --- Internationalization (i18n) ---
+  t(key: string, params?: InterpolationParams, locale?: string): string {
+    const targetLocale = locale ?? this.client.i18n.resolveLocale(this);
+    return this.client.i18n.translate(targetLocale, key, params);
+  }
+}
+
+
+export class PrefixCommandContext {
+  constructor(
+    public readonly client: BotClient,
+    public readonly message: Message,
+    public readonly args: string[],
+    public readonly rawArgs: string,
+    public readonly prefix: string,
+    public readonly commandName: string,
+  ) {}
+
+  get db(): DatabaseManager {
+    return this.client.database;
+  }
+
+  get user(): User {
+    return this.message.author;
+  }
+
+  get member(): GuildMember | null {
+    return this.message.member ?? null;
+  }
+
+  get guild(): Guild | null {
+    return this.message.guild;
+  }
+
+  get guildId(): string | null {
+    return this.message.guildId;
+  }
+
+  get channel(): TextBasedChannel {
+    return this.message.channel;
+  }
+
+  get channelId(): string {
+    return this.message.channelId;
+  }
+
+  // --- Argument Helpers ---
+  getArg(index: number): string | undefined {
+    return this.args[index];
+  }
+
+  getNumberArg(index: number): number | null {
+    const raw = this.args[index];
+    if (raw === undefined) return null;
+    const parsed = Number(raw);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+
+  getMentionedUser(index = 0): User | null {
+    return Array.from(this.message.mentions.users.values())[index] ?? null;
+  }
+
+  getMentionedMember(index = 0): GuildMember | null {
+    return Array.from(this.message.mentions.members?.values() ?? [])[index] ?? null;
+  }
+
+  getMentionedRole(index = 0): Role | null {
+    return Array.from(this.message.mentions.roles.values())[index] ?? null;
+  }
+
+  getMentionedChannel(index = 0): GuildBasedChannel | null {
+    return (Array.from(this.message.mentions.channels.values())[index] as GuildBasedChannel | undefined) ?? null;
+  }
+
+  // --- Response Helpers ---
+  async reply(options: string | MessagePayload | MessageReplyOptions): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.message.reply({ content: options });
+    }
+    return this.message.reply(options);
+  }
+
+  async replySuccess(title: string, description?: string): Promise<Message> {
+    return this.message.reply({ embeds: [CustomEmbed.success(title, description)] });
+  }
+
+  async replyError(title: string, description?: string): Promise<Message> {
+    return this.message.reply({ embeds: [CustomEmbed.error(title, description)] });
+  }
+
+  async replyWarning(title: string, description?: string): Promise<Message> {
+    return this.message.reply({ embeds: [CustomEmbed.warning(title, description)] });
+  }
+
+  async replyInfo(title: string, description?: string): Promise<Message> {
+    return this.message.reply({ embeds: [CustomEmbed.info(title, description)] });
+  }
+
+  async react(emoji: string): Promise<void> {
+    await this.message.react(emoji);
+  }
+
+  // --- Database Shortcuts ---
   getRepository<T extends Identifiable, IdType = string | number>(
     name: string,
     connectionName?: string,

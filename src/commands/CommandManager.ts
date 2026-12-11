@@ -8,20 +8,34 @@ import {
   type ApplicationCommandDataResolvable,
   type ApplicationCommandOptionData,
   type ContextMenuCommandInteraction,
+  type Message,
 } from 'discord.js';
 import type { BotClient } from '../core/BotClient.js';
 import {
   AutocompleteContext,
   CommandContext,
   MessageCommandContext,
+  PrefixCommandContext,
   UserCommandContext,
 } from '../core/Context.js';
 import type {
   AnyCommandDefinition,
   MessageCommandDefinition,
+  PrefixCommandDefinition,
   SlashCommandDefinition,
   UserCommandDefinition,
 } from './types.js';
+
+export function parsePrefixArgs(input: string): string[] {
+  const args: string[] = [];
+  const regex = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(input)) !== null) {
+    const token = match[1] ?? match[2] ?? match[3] ?? '';
+    args.push(token.replace(/\\(["'])/g, '$1'));
+  }
+  return args;
+}
 
 export type DuplicatePolicy = 'warn' | 'ignore' | 'replace' | 'throw';
 
@@ -118,6 +132,8 @@ export class CommandManager {
   private commands = new Collection<string, SlashCommandDefinition>();
   private userCommands = new Collection<string, UserCommandDefinition>();
   private messageCommands = new Collection<string, MessageCommandDefinition>();
+  private prefixCommands = new Collection<string, PrefixCommandDefinition>();
+  private prefixAliases = new Map<string, string>();
   private cooldowns = new Collection<string, Collection<string, number>>();
   private defaultDuplicatePolicy: DuplicatePolicy = 'warn';
 
@@ -135,6 +151,10 @@ export class CommandManager {
    * Register any command (Slash Command, User Context Menu, or Message Context Menu).
    */
   register(command: AnyCommandDefinition, options?: RegisterOptions): this {
+    if (command.type === 'prefix') {
+      return this.registerPrefixCommand(command, options);
+    }
+
     const type = command.type ?? ApplicationCommandType.ChatInput;
 
     if (type === ApplicationCommandType.User) {
@@ -235,16 +255,77 @@ export class CommandManager {
   }
 
   /**
+   * Register a prefix-based (message) command with optional aliases.
+   */
+  registerPrefixCommand(command: PrefixCommandDefinition, options?: RegisterOptions): this {
+    const name = command.name.toLowerCase();
+    const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
+
+    if (this.prefixCommands.has(name)) {
+      switch (policy) {
+        case 'ignore':
+          return this;
+        case 'warn':
+          this.client.logger.warn(
+            `Duplicate prefix command "${name}" detected. Keeping original registration.`,
+          );
+          return this;
+        case 'throw':
+          throw new Error(`Duplicate prefix command registered: "${name}".`);
+        case 'replace':
+          this.unregister(name, 'prefix');
+          break;
+      }
+    }
+
+    const normalized: PrefixCommandDefinition = {
+      ...command,
+      type: 'prefix',
+      name,
+      aliases: command.aliases?.map((a) => a.toLowerCase()),
+    };
+
+    this.prefixCommands.set(name, normalized);
+    for (const alias of normalized.aliases ?? []) {
+      this.prefixAliases.set(alias, name);
+    }
+    return this;
+  }
+
+  /**
    * Unregister a command by name and optional type.
    */
-  unregister(name: string, type: ApplicationCommandType = ApplicationCommandType.ChatInput): boolean {
-    if (type === ApplicationCommandType.User) {
+  unregister(
+    name: string,
+    type: ApplicationCommandType | 'prefix' = ApplicationCommandType.ChatInput,
+  ): boolean {
+    if (type === 'prefix') {
+      const lower = name.toLowerCase();
+      const existing = this.prefixCommands.get(lower);
+      if (!existing) return false;
+      for (const alias of existing.aliases ?? []) {
+        if (this.prefixAliases.get(alias) === lower) {
+          this.prefixAliases.delete(alias);
+        }
+      }
+      return this.prefixCommands.delete(lower);
+    } else if (type === ApplicationCommandType.User) {
       return this.userCommands.delete(name);
     } else if (type === ApplicationCommandType.Message) {
       return this.messageCommands.delete(name);
     } else {
       return this.commands.delete(name);
     }
+  }
+
+  getPrefixCommand(nameOrAlias: string): PrefixCommandDefinition | undefined {
+    const lower = nameOrAlias.toLowerCase();
+    const canonical = this.prefixAliases.get(lower) ?? lower;
+    return this.prefixCommands.get(canonical);
+  }
+
+  getPrefixCommands(): Collection<string, PrefixCommandDefinition> {
+    return this.prefixCommands;
   }
 
   get(name: string): SlashCommandDefinition | undefined {
@@ -658,6 +739,125 @@ export class CommandManager {
       await command.autocomplete(ctx);
     } catch (error) {
       this.client.logger.error(`Autocomplete error for "/${command.name}":`, error);
+    }
+  }
+
+  /**
+   * Dispatch a Discord `messageCreate` event to matching prefix commands.
+   */
+  async handleMessage(message: Message): Promise<void> {
+    if (this.prefixCommands.size === 0) return;
+    if (!message || message.author?.bot) return;
+    const content = message.content?.trim();
+    if (!content) return;
+
+    const prefixes = await this.client.resolvePrefixes(message);
+    if (prefixes.length === 0) return;
+
+    // Sort longest prefix first so e.g. '!!' matches before '!'
+    const matchedPrefix = [...prefixes]
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+      .find((p) => content.startsWith(p));
+
+    if (!matchedPrefix) return;
+
+    const afterPrefix = content.slice(matchedPrefix.length).trim();
+    if (!afterPrefix) return;
+
+    const firstSpace = afterPrefix.search(/\s/);
+    const invokedName = (firstSpace === -1 ? afterPrefix : afterPrefix.slice(0, firstSpace)).toLowerCase();
+    const rawArgs = firstSpace === -1 ? '' : afterPrefix.slice(firstSpace).trim();
+
+    const command = this.getPrefixCommand(invokedName);
+    if (!command) return;
+
+    const args = rawArgs.length > 0 ? parsePrefixArgs(rawArgs) : [];
+    const ctx = new PrefixCommandContext(
+      this.client,
+      message,
+      args,
+      rawArgs,
+      matchedPrefix,
+      invokedName,
+    );
+
+    // 1. Guild-only check
+    if (command.guildOnly && !message.guild) {
+      await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+      return;
+    }
+
+    // 2. Owner-only check
+    if (command.ownerOnly && !this.client.isOwner(message.author.id)) {
+      await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
+      return;
+    }
+
+    // 3. User permissions check
+    if (command.userPermissions && command.userPermissions.length > 0 && message.member) {
+      const missing = message.member.permissions?.missing?.(command.userPermissions) ?? [];
+      if (missing.length > 0) {
+        await ctx.replyError(
+          'Missing Permissions',
+          `You require the following permission(s): \`${missing.join(', ')}\``,
+        );
+        return;
+      }
+    }
+
+    // 4. Bot permissions check
+    if (command.botPermissions && command.botPermissions.length > 0 && message.guild?.members?.me) {
+      const missing = message.guild.members.me.permissions?.missing?.(command.botPermissions) ?? [];
+      if (missing.length > 0) {
+        await ctx.replyError(
+          'Bot Missing Permissions',
+          `I need the following permission(s) to execute this: \`${missing.join(', ')}\``,
+        );
+        return;
+      }
+    }
+
+    // 5. Guards & middleware pipeline
+    const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+    if (!guardResult.allowed) {
+      if (guardResult.error) {
+        this.client.logger.error(
+          `Error in guard execution for "${matchedPrefix}${command.name}":`,
+          guardResult.error,
+        );
+        await ctx.replyError('Execution Error', 'An error occurred during security/guard verification.');
+      }
+      return;
+    }
+
+    // 6. Cooldown check (recorded only after guards allow execution)
+    const remainingCooldown = this.checkCooldown(
+      `prefix:${command.name}`,
+      message.author.id,
+      command.cooldown,
+    );
+    if (remainingCooldown !== null) {
+      await ctx.replyWarning(
+        'Cooldown Active',
+        `Please wait **${remainingCooldown.toFixed(1)}s** before using \`${matchedPrefix}${command.name}\` again.`,
+      );
+      return;
+    }
+
+    // 7. Execute command with metrics & error handling
+    const startTime = Date.now();
+    try {
+      await command.run(ctx);
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'success' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
+    } catch (error) {
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'error' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
+      this.client.logger.error(`Error executing prefix command "${matchedPrefix}${command.name}":`, error);
+      await ctx.replyError('Execution Error', 'An unexpected error occurred while running this command.');
     }
   }
 }

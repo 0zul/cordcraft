@@ -649,6 +649,24 @@ export function generateModuleFile(opts: GenerateOptions): {
   switch (opts.type) {
     case 'command': {
       const relativePath = `${srcDir}/commands/${kebab}.ts`;
+      if (variant === 'prefix') {
+        return {
+          relativePath,
+          content: `import { definePrefixCommand } from 'cordcraft';
+
+export const ${pascal}Command = definePrefixCommand({
+  name: '${kebab}',
+  aliases: [],
+  description: 'Description for ${kebab}',
+  cooldown: 3,
+  run: async (ctx) => {
+    const input = ctx.rawArgs || 'world';
+    await ctx.replySuccess('${pascal}', \`Hello, \${input}!\`);
+  },
+});
+`,
+        };
+      }
       if (variant === 'user') {
         return {
           relativePath,

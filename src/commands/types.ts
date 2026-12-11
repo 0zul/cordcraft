@@ -10,6 +10,7 @@ import type {
   AutocompleteContext,
   CommandContext,
   MessageCommandContext,
+  PrefixCommandContext,
   UserCommandContext,
 } from '../core/Context.js';
 import type { Guard } from '../guards/types.js';
@@ -113,8 +114,51 @@ export interface MessageCommandDefinition {
   run: (ctx: MessageCommandContext) => Promise<void> | void;
 }
 
+export interface PrefixCommandDefinition {
+  type: 'prefix';
+  /** Command name (lowercased automatically) */
+  name: string;
+  /** Alternative command names / shortcuts (e.g. ['p', 'latency']) */
+  aliases?: string[];
+  /** Description of what the command does */
+  description?: string;
+  /** Optional usage hint (e.g. '<@user> [reason]') */
+  usage?: string;
+  /** Optional category */
+  category?: string;
+  /** Cooldown in seconds per user */
+  cooldown?: number;
+  /** Whether the command can only be used in a guild */
+  guildOnly?: boolean;
+  /** Whether only bot owners can execute this command */
+  ownerOnly?: boolean;
+  /** Required permissions for the invoking user */
+  userPermissions?: PermissionResolvable[];
+  /** Required permissions for the bot in the guild/channel */
+  botPermissions?: PermissionResolvable[];
+  /** Precondition guards and middlewares for this prefix command */
+  guards?: Guard<PrefixCommandContext>[];
+  /** Execution handler */
+  run: (ctx: PrefixCommandContext) => Promise<void> | void;
+}
+
 export type ContextMenuCommandDefinition = UserCommandDefinition | MessageCommandDefinition;
-export type AnyCommandDefinition = SlashCommandDefinition | UserCommandDefinition | MessageCommandDefinition;
+export type ApplicationCommandDefinition = SlashCommandDefinition | UserCommandDefinition | MessageCommandDefinition;
+export type AnyCommandDefinition = ApplicationCommandDefinition | PrefixCommandDefinition;
+
+/**
+ * Define a typed prefix-based (message) command with optional aliases, cooldowns, permissions, and guards.
+ */
+export function definePrefixCommand(
+  definition: Omit<PrefixCommandDefinition, 'type'>,
+): PrefixCommandDefinition {
+  return {
+    type: 'prefix',
+    ...definition,
+    name: definition.name.toLowerCase(),
+    aliases: definition.aliases?.map((a) => a.toLowerCase()),
+  };
+}
 
 /**
  * Easily define a fully-typed slash command with optional subcommands and groups.

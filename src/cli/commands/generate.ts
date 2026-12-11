@@ -66,6 +66,7 @@ export async function runGenerateCommand(parsed: ParsedArgs): Promise<void> {
           message: 'Command style:',
           options: [
             { value: 'slash', label: 'Slash Command', hint: 'Standard /command with options' },
+            { value: 'prefix', label: 'Prefix Command', hint: 'Message/text command (!command) with aliases' },
             { value: 'subcommands', label: 'Subcommands', hint: 'Command with declarative subcommands' },
             { value: 'user', label: 'User Context Menu', hint: 'Right-click user -> Apps' },
             { value: 'message', label: 'Message Context Menu', hint: 'Right-click message -> Apps' },

@@ -3,6 +3,7 @@ import {
   type ClientOptions,
   GatewayIntentBits,
   type Interaction,
+  type Message,
 } from 'discord.js';
 import { DatabaseManager } from '../database/DatabaseManager.js';
 import type { DatabaseSetupConfig } from '../database/types.js';
@@ -64,6 +65,20 @@ export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   cache?: CacheConfig;
   /** Built-in internationalization (i18n) configuration */
   i18n?: I18nConfig;
+  /**
+   * Prefix(es) for text/message commands. Supports a static string (e.g. `'!'`),
+   * an array of prefixes (e.g. `['!', '?']`), or an async resolver function
+   * for per-guild database prefixes. Defaults to `config.bot.prefix` (`'!'`).
+   */
+  prefix?:
+    | string
+    | string[]
+    | ((message: Message, client: BotClient) => string | string[] | Promise<string | string[]>);
+  /**
+   * Allow mentioning the bot (`@BotName cmd`) as a prefix for text commands.
+   * Defaults to `true`.
+   */
+  mentionPrefix?: boolean;
 }
 
 export class BotClient extends Client {
@@ -88,6 +103,8 @@ export class BotClient extends Client {
   public readonly logger: ILogger;
   public readonly ownerIds: Set<string>;
   private readonly autoDeployConfig?: boolean | string;
+  private readonly prefixOption?: BotClientOptions['prefix'];
+  private readonly mentionPrefixEnabled: boolean;
 
   constructor(options: BotClientOptions = {}) {
     // 1. Resolve extensive configuration hierarchy
@@ -164,12 +181,35 @@ export class BotClient extends Client {
 
     this.ownerIds = new Set(this.config.bot.ownerIds ?? []);
     this.autoDeployConfig = this.config.commands.autoDeploy;
+    this.prefixOption = options.prefix;
+    this.mentionPrefixEnabled = options.mentionPrefix ?? true;
 
     this.setupInteractionDispatcher();
   }
 
   isOwner(userId: string): boolean {
     return this.ownerIds.has(userId);
+  }
+
+  /**
+   * Resolve active prefix(es) for an incoming Discord message (supports static, array,
+   * dynamic async resolvers, and optional bot mention prefix).
+   */
+  async resolvePrefixes(message: Message): Promise<string[]> {
+    let raw: string | string[];
+    if (typeof this.prefixOption === 'function') {
+      raw = await this.prefixOption(message, this);
+    } else if (this.prefixOption !== undefined) {
+      raw = this.prefixOption;
+    } else {
+      raw = this.config.bot.prefix ?? '!';
+    }
+
+    const prefixes = Array.isArray(raw) ? [...raw] : [raw];
+    if (this.mentionPrefixEnabled && this.user?.id) {
+      prefixes.push(`<@${this.user.id}>`, `<@!${this.user.id}>`);
+    }
+    return prefixes.filter(Boolean);
   }
 
   private setupInteractionDispatcher(): void {
@@ -190,6 +230,15 @@ export class BotClient extends Client {
         }
       } catch (err) {
         this.logger.error('Unhandled interaction error:', err);
+      }
+    });
+
+    // Prefix / text command dispatcher (zero overhead if no prefix commands are registered)
+    this.on('messageCreate', async (message: Message) => {
+      try {
+        await this.commands.handleMessage(message);
+      } catch (err) {
+        this.logger.error('Unhandled prefix command error:', err);
       }
     });
 
