@@ -12,6 +12,7 @@ import {
   type InteractionResponse,
   type Message,
   type MessagePayload,
+  type ModalBuilder,
   type ModalSubmitInteraction,
   type Role,
   type TextBasedChannel,
@@ -25,6 +26,12 @@ import type { DatabaseManager } from '../database/DatabaseManager.js';
 import type { Identifiable, KeyValueStore, Repository } from '../database/types.js';
 import { CustomEmbed } from '../helpers/Embeds.js';
 import { createPaginator, type PaginationOptions } from '../helpers/Paginator.js';
+import {
+  createConfirmPrompt,
+  showAndAwaitModal,
+  type AskModalOptions,
+  type ConfirmOptions,
+} from '../helpers/Prompts.js';
 import type { InterpolationParams } from '../i18n/types.js';
 
 export class CommandContext {
@@ -194,6 +201,24 @@ export class CommandContext {
 
   async paginate(pages: EmbedBuilder[], options?: PaginationOptions): Promise<Message | undefined> {
     return createPaginator(this.interaction, pages, options);
+  }
+
+  /**
+   * Show a Confirm / Cancel button prompt and resolve to `true` (confirmed) or `false` (cancelled / timed out).
+   */
+  async confirm(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
+    return createConfirmPrompt(this.interaction, messageOrOptions);
+  }
+
+  /**
+   * Show a modal and await the user's submission, returning a wrapped `ModalContext` or `null` on timeout.
+   */
+  async askModal(
+    modalOrOptions: ModalBuilder | AskModalOptions,
+    timeoutMs?: number,
+  ): Promise<ModalContext | null> {
+    const submitted = await showAndAwaitModal(this.interaction, modalOrOptions, timeoutMs);
+    return submitted ? new ModalContext(this.client, submitted) : null;
   }
 
   // --- Database Shortcuts ---
@@ -515,6 +540,18 @@ export class UserCommandContext {
     return this.interaction.reply({ embeds: [embed], ephemeral });
   }
 
+  async confirm(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
+    return createConfirmPrompt(this.interaction, messageOrOptions);
+  }
+
+  async askModal(
+    modalOrOptions: ModalBuilder | AskModalOptions,
+    timeoutMs?: number,
+  ): Promise<ModalContext | null> {
+    const submitted = await showAndAwaitModal(this.interaction, modalOrOptions, timeoutMs);
+    return submitted ? new ModalContext(this.client, submitted) : null;
+  }
+
   // --- Database Shortcuts ---
   get db(): DatabaseManager {
     return this.client.database;
@@ -644,6 +681,18 @@ export class MessageCommandContext {
       return this.interaction.editReply({ embeds: [embed] });
     }
     return this.interaction.reply({ embeds: [embed], ephemeral });
+  }
+
+  async confirm(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
+    return createConfirmPrompt(this.interaction, messageOrOptions);
+  }
+
+  async askModal(
+    modalOrOptions: ModalBuilder | AskModalOptions,
+    timeoutMs?: number,
+  ): Promise<ModalContext | null> {
+    const submitted = await showAndAwaitModal(this.interaction, modalOrOptions, timeoutMs);
+    return submitted ? new ModalContext(this.client, submitted) : null;
   }
 
   // --- Database Shortcuts ---
