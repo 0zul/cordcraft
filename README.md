@@ -55,6 +55,8 @@
   - Plugs into `client.health.listen(port)` to receive Top.gg votes, GitHub & Stripe HMAC-SHA256 verified webhooks, or custom webhook routes.
 - 🧪 **Built-in Testing Harness (`cordcraft/testing`)**:
   - `createTestClient()`, `createMockCommandContext()`, `createMockButtonContext()`, and `createMockModalContext()` for fast unit-testing of commands, guards, and components.
+- 🖥️ **Interactive CLI (`npx cordcraft`)**:
+  - `cordcraft init` project scaffolder, `cordcraft g` module generator, `cordcraft doctor` diagnostics, and `cordcraft deploy` command sync.
 - 🎨 **Beautiful Colored Logging with Pino**:
   - Powered by **Pino** and **`pino-pretty`** out of the box with vibrant colored levels, timestamps, tags, and structured JSON logs.
   - Custom tag namespaces and child loggers (`client.logger.child('Economy')`).

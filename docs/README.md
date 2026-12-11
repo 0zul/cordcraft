@@ -8,6 +8,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 
 ### 🚀 Getting Started
 - [Getting Started](./getting-started.md) — Installation, requirements, configuration, and building your first bot in 5 minutes.
+- [Interactive CLI (`cordcraft`)](./cli/cli.md) — Scaffold bots (`init`), generate modules (`g`), run diagnostics (`doctor`), and deploy slash commands (`deploy`).
 
 ### 🧠 Core Architecture
 - [BotClient Architecture](./core/bot-client.md) — Client lifecycle, options, graceful shutdown, and signal handling.
