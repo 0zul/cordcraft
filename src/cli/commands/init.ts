@@ -2,6 +2,20 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execSync } from 'node:child_process';
 import * as p from '@clack/prompts';
+
+function detectLocalCordcraftRoot(): string | null {
+  try {
+    // dist/cli/commands -> project root (3 levels up)
+    const candidate = path.resolve(__dirname, '..', '..', '..');
+    if (candidate.includes(`${path.sep}node_modules${path.sep}`)) return null;
+    const pkgPath = path.join(candidate, 'package.json');
+    if (!fs.existsSync(pkgPath)) return null;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    return pkg?.name === 'cordcraft' ? candidate : null;
+  } catch {
+    return null;
+  }
+}
 import { getBoolFlag, getStringFlag, type ParsedArgs } from '../args.js';
 import {
   generateProjectFiles,
@@ -34,6 +48,9 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
   let template: TemplatePreset;
   let shouldInstall = false;
   let shouldGitInit = false;
+  let useLocalCordcraft = false;
+  const localCordcraftRoot = detectLocalCordcraftRoot();
+  const explicitCordcraftSpec = getStringFlag(parsed.flags, 'cordcraft');
 
   if (nonInteractive) {
     projectName = argName ?? 'my-cordcraft-bot';
@@ -49,6 +66,7 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
     if (getBoolFlag(parsed.flags, 'testing')) features.push('testing');
     shouldInstall = getBoolFlag(parsed.flags, 'install');
     shouldGitInit = getBoolFlag(parsed.flags, 'git');
+    useLocalCordcraft = getBoolFlag(parsed.flags, 'local');
   } else {
     projectName = unwrapCancel(
       await p.text({
@@ -116,6 +134,15 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
       }),
     );
 
+    if (localCordcraftRoot && !explicitCordcraftSpec) {
+      useLocalCordcraft = unwrapCancel(
+        await p.confirm({
+          message: `Link local CordCraft package (${localCordcraftRoot}) instead of npm?`,
+          initialValue: true,
+        }),
+      );
+    }
+
     shouldGitInit = unwrapCancel(
       await p.confirm({
         message: 'Initialize a new git repository?',
@@ -133,6 +160,12 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
 
   const folderName = sanitizePackageName(projectName);
   const targetDir = path.resolve(process.cwd(), folderName);
+
+  let cordcraftSpecifier = explicitCordcraftSpec;
+  if (!cordcraftSpecifier && useLocalCordcraft && localCordcraftRoot) {
+    const rel = path.relative(targetDir, localCordcraftRoot).replace(/\\/g, '/');
+    cordcraftSpecifier = `file:${rel}`;
+  }
 
   if (fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0 && !nonInteractive) {
     const overwrite = unwrapCancel(
@@ -153,6 +186,7 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
     database,
     features,
     template,
+    cordcraftSpecifier,
   };
 
   const spinner = p.spinner();
@@ -176,6 +210,7 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
     }
   }
 
+  let installSucceeded = false;
   if (shouldInstall) {
     const installSpin = p.spinner();
     const cmd =
@@ -186,10 +221,19 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
           : 'npm install';
     installSpin.start(`Running "${cmd}"...`);
     try {
-      execSync(cmd, { cwd: targetDir, stdio: 'ignore' });
+      execSync(cmd, { cwd: targetDir, stdio: 'pipe' });
       installSpin.stop('Dependencies installed!');
-    } catch {
+      installSucceeded = true;
+    } catch (err: any) {
       installSpin.stop('Dependency install failed — you can run it manually.');
+      const detail = (err?.stderr?.toString?.() || err?.stdout?.toString?.() || err?.message || '')
+        .trim()
+        .split(/\r?\n/)
+        .slice(-4)
+        .join('\n');
+      if (detail) {
+        p.log.warn(detail);
+      }
     }
   }
 
@@ -200,7 +244,7 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
         ? 'pnpm dev'
         : 'npm run dev';
 
-  const installHint = shouldInstall
+  const installHint = installSucceeded
     ? []
     : [`  ${packageManager === 'bun' ? 'bun install' : packageManager === 'pnpm' ? 'pnpm install' : 'npm install'}`];
 

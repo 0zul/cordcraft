@@ -9,6 +9,8 @@ export interface InitOptions {
   database: DatabaseChoice;
   features: OptionalFeature[];
   template: TemplatePreset;
+  /** Version or path specifier for the cordcraft dependency (defaults to '^1.0.0') */
+  cordcraftSpecifier?: string;
 }
 
 export type GeneratorType = 'command' | 'event' | 'guard' | 'component' | 'task';
@@ -82,7 +84,7 @@ function generatePackageJson(opts: InitOptions): string {
   const { deps: dbDeps, devDeps: dbDevDeps } = getDbDependencies(opts.database, opts.packageManager);
 
   const dependencies: Record<string, string> = {
-    cordcraft: '^1.0.0',
+    cordcraft: opts.cordcraftSpecifier ?? '^1.0.0',
     'discord.js': '^14.18.0',
     ...dbDeps,
   };
