@@ -5,8 +5,9 @@ import { runInitCommand } from './commands/init.js';
 import { runGenerateCommand } from './commands/generate.js';
 import { runDoctorCommand } from './commands/doctor.js';
 import { runDeployCommand } from './commands/deploy.js';
+import { getCliVersion } from './version.js';
 
-const CLI_VERSION = '1.1.0-beta.1';
+const CLI_VERSION = getCliVersion();
 
 function printHelp(): void {
   console.log(`

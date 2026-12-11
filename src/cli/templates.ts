@@ -1,3 +1,5 @@
+import { getCliVersion } from './version.js';
+
 export type PackageManager = 'bun' | 'npm' | 'pnpm';
 export type DatabaseChoice = 'sqlite' | 'postgres' | 'mysql' | 'mongodb' | 'multi';
 export type TemplatePreset = 'minimal' | 'standard' | 'full';
@@ -91,7 +93,7 @@ function generatePackageJson(opts: InitOptions): string {
   const { deps: dbDeps, devDeps: dbDevDeps } = getDbDependencies(opts.database, opts.packageManager);
 
   const dependencies: Record<string, string> = {
-    cordcraft: opts.cordcraftSpecifier ?? '^1.0.0',
+    cordcraft: opts.cordcraftSpecifier ?? `^${getCliVersion()}`,
     'discord.js': '^14.18.0',
     ...dbDeps,
   };

@@ -17,6 +17,7 @@ function detectLocalCordcraftRoot(): string | null {
   }
 }
 import { getBoolFlag, getStringFlag, type ParsedArgs } from '../args.js';
+import { getCliVersion } from '../version.js';
 import {
   generateProjectFiles,
   sanitizePackageName,
@@ -165,6 +166,9 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
   if (!cordcraftSpecifier && useLocalCordcraft && localCordcraftRoot) {
     const rel = path.relative(targetDir, localCordcraftRoot).replace(/\\/g, '/');
     cordcraftSpecifier = `file:${rel}`;
+  }
+  if (!cordcraftSpecifier) {
+    cordcraftSpecifier = `^${getCliVersion()}`;
   }
 
   if (fs.existsSync(targetDir) && fs.readdirSync(targetDir).length > 0 && !nonInteractive) {
