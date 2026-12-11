@@ -43,17 +43,19 @@ function getRepoInfo(): { owner: string; repo: string; url: string } {
 }
 
 function getPreviousTag(currentVersion?: string): string | null {
-  const rawTags = runGit('git tag --sort=-creatordate');
+  const rawTags = runGit('git tag --merged HEAD --sort=-creatordate');
   if (!rawTags) return null;
 
   const cleanVersion = currentVersion ? currentVersion.replace(/^v/, '') : null;
+  const headHash = runGit('git rev-parse HEAD');
   const tags = rawTags.split('\n').map((t) => t.trim()).filter(Boolean);
 
   for (const tag of tags) {
     const cleanTag = tag.replace(/^v/, '');
-    if (cleanTag !== cleanVersion) {
-      return tag;
-    }
+    if (cleanTag === cleanVersion) continue;
+    const tagHash = runGit(`git rev-list -n 1 ${tag}`);
+    if (headHash && tagHash === headHash) continue;
+    return tag;
   }
 
   return null;
