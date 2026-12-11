@@ -6,7 +6,7 @@ import { runGenerateCommand } from './commands/generate.js';
 import { runDoctorCommand } from './commands/doctor.js';
 import { runDeployCommand } from './commands/deploy.js';
 
-const CLI_VERSION = '1.0.0';
+const CLI_VERSION = '1.1.0-beta.1';
 
 function printHelp(): void {
   console.log(`
