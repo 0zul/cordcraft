@@ -1,17 +1,26 @@
 import { getCliVersion } from './version.js';
 
 export type PackageManager = 'bun' | 'npm' | 'pnpm';
-export type DatabaseChoice = 'sqlite' | 'postgres' | 'mysql' | 'mongodb' | 'multi';
+export type SingleDatabaseDriver = 'sqlite' | 'postgres' | 'mysql' | 'mongodb';
+export type DatabaseChoice = SingleDatabaseDriver | 'multi';
 export type TemplatePreset = 'minimal' | 'standard' | 'full';
 export type OptionalFeature = 'redis' | 'music' | 'i18n' | 'health' | 'webhooks' | 'testing';
+
+export interface MultiDbSelection {
+  primary: SingleDatabaseDriver;
+  secondary: SingleDatabaseDriver;
+  secondaryName?: string;
+}
 
 export interface InitOptions {
   projectName: string;
   packageManager: PackageManager;
   database: DatabaseChoice;
+  /** Primary & secondary driver choices when `database === 'multi'` */
+  multiDb?: MultiDbSelection;
   features: OptionalFeature[];
   template: TemplatePreset;
-  /** Version or path specifier for the cordcraft dependency (defaults to '^1.0.0') */
+  /** Version or path specifier for the cordcraft dependency (defaults to running CLI version) */
   cordcraftSpecifier?: string;
 }
 
@@ -47,15 +56,14 @@ export function sanitizePackageName(name: string): string {
   return toKebabCase(name) || 'cordcraft-bot';
 }
 
-function getDbDependencies(database: DatabaseChoice, pm: PackageManager): {
-  deps: Record<string, string>;
-  devDeps: Record<string, string>;
-} {
-  const deps: Record<string, string> = {};
-  const devDeps: Record<string, string> = {};
-
+function addSingleDriverDeps(
+  driver: SingleDatabaseDriver,
+  pm: PackageManager,
+  deps: Record<string, string>,
+  devDeps: Record<string, string>,
+): void {
   // On Bun, SQLite uses native `bun:sqlite` and PostgreSQL/MySQL use native `Bun.SQL`
-  switch (database) {
+  switch (driver) {
     case 'sqlite':
       if (pm !== 'bun') {
         deps['better-sqlite3'] = '^11.8.1';
@@ -76,13 +84,23 @@ function getDbDependencies(database: DatabaseChoice, pm: PackageManager): {
     case 'mongodb':
       deps['mongodb'] = '^6.13.0';
       break;
-    case 'multi':
-      if (pm !== 'bun') {
-        deps['pg'] = '^8.13.3';
-        devDeps['@types/pg'] = '^8.11.11';
-      }
-      deps['mongodb'] = '^6.13.0';
-      break;
+  }
+}
+
+function getDbDependencies(opts: InitOptions): {
+  deps: Record<string, string>;
+  devDeps: Record<string, string>;
+} {
+  const deps: Record<string, string> = {};
+  const devDeps: Record<string, string> = {};
+
+  if (opts.database === 'multi') {
+    const primary = opts.multiDb?.primary ?? 'postgres';
+    const secondary = opts.multiDb?.secondary ?? 'mongodb';
+    addSingleDriverDeps(primary, opts.packageManager, deps, devDeps);
+    addSingleDriverDeps(secondary, opts.packageManager, deps, devDeps);
+  } else {
+    addSingleDriverDeps(opts.database, opts.packageManager, deps, devDeps);
   }
 
   return { deps, devDeps };
@@ -90,7 +108,7 @@ function getDbDependencies(database: DatabaseChoice, pm: PackageManager): {
 
 function generatePackageJson(opts: InitOptions): string {
   const pkgName = sanitizePackageName(opts.projectName);
-  const { deps: dbDeps, devDeps: dbDevDeps } = getDbDependencies(opts.database, opts.packageManager);
+  const { deps: dbDeps, devDeps: dbDevDeps } = getDbDependencies(opts);
 
   const dependencies: Record<string, string> = {
     cordcraft: opts.cordcraftSpecifier ?? `^${getCliVersion()}`,
@@ -170,6 +188,64 @@ function generateTsConfig(): string {
   );
 }
 
+function envLinesForDriver(driver: SingleDatabaseDriver, suffix = ''): string[] {
+  const s = suffix ? `_${suffix.toUpperCase()}` : '';
+  switch (driver) {
+    case 'sqlite':
+      return [`SQLITE_FILE${s}=./data/${suffix ? `${suffix}.sqlite` : 'bot.sqlite'}`];
+    case 'postgres':
+      return [`DATABASE_URL${s}=postgres://postgres:password@localhost:5432/${suffix ? `bot_${suffix}` : 'discord_bot'}`];
+    case 'mysql':
+      return [
+        `MYSQL_HOST${s}=localhost`,
+        `MYSQL_PORT${s}=3306`,
+        `MYSQL_USER${s}=root`,
+        `MYSQL_PASSWORD${s}=password`,
+        `MYSQL_DATABASE${s}=${suffix ? `bot_${suffix}` : 'discord_bot'}`,
+      ];
+    case 'mongodb':
+      return [
+        `MONGO_URI${s}=mongodb://localhost:27017`,
+        `MONGO_DB${s}=${suffix ? `bot_${suffix}` : 'discord_bot'}`,
+      ];
+  }
+}
+
+function connectionBlockForDriver(
+  driver: SingleDatabaseDriver,
+  indent: string,
+  suffix = '',
+): string[] {
+  const s = suffix ? `_${suffix.toUpperCase()}` : '';
+  switch (driver) {
+    case 'sqlite':
+      return [
+        `${indent}driver: 'sqlite',`,
+        `${indent}filename: process.env.SQLITE_FILE${s} ?? './data/${suffix ? `${suffix}.sqlite` : 'bot.sqlite'}',`,
+      ];
+    case 'postgres':
+      return [
+        `${indent}driver: 'postgres',`,
+        `${indent}connectionString: process.env.DATABASE_URL${s},`,
+      ];
+    case 'mysql':
+      return [
+        `${indent}driver: 'mysql',`,
+        `${indent}host: process.env.MYSQL_HOST${s} ?? 'localhost',`,
+        `${indent}port: Number(process.env.MYSQL_PORT${s} ?? 3306),`,
+        `${indent}user: process.env.MYSQL_USER${s} ?? 'root',`,
+        `${indent}password: process.env.MYSQL_PASSWORD${s} ?? '',`,
+        `${indent}database: process.env.MYSQL_DATABASE${s} ?? '${suffix ? `bot_${suffix}` : 'discord_bot'}',`,
+      ];
+    case 'mongodb':
+      return [
+        `${indent}driver: 'mongodb',`,
+        `${indent}uri: process.env.MONGO_URI${s} ?? 'mongodb://localhost:27017',`,
+        `${indent}dbName: process.env.MONGO_DB${s} ?? '${suffix ? `bot_${suffix}` : 'discord_bot'}',`,
+      ];
+  }
+}
+
 function generateEnvExample(opts: InitOptions): string {
   const lines: string[] = [
     '# Discord Credentials',
@@ -182,40 +258,22 @@ function generateEnvExample(opts: InitOptions): string {
     '',
   ];
 
-  if (opts.database === 'sqlite') {
-    lines.push('# Database (SQLite)', 'DB_DRIVER=sqlite', 'SQLITE_FILE=./data/bot.sqlite', '');
-  } else if (opts.database === 'postgres') {
+  if (opts.database === 'multi') {
+    const primary = opts.multiDb?.primary ?? 'postgres';
+    const secondary = opts.multiDb?.secondary ?? 'mongodb';
+    const secondaryName = opts.multiDb?.secondaryName || 'analytics';
+    const sameDriver = primary === secondary;
     lines.push(
-      '# Database (PostgreSQL)',
-      'DB_DRIVER=postgres',
-      'DATABASE_URL=postgres://postgres:password@localhost:5432/discord_bot',
+      `# Multi-Database Setup (primary: ${primary}, ${secondaryName}: ${secondary})`,
+      ...envLinesForDriver(primary),
+      ...envLinesForDriver(secondary, sameDriver ? secondaryName : ''),
       '',
     );
-  } else if (opts.database === 'mysql') {
+  } else {
     lines.push(
-      '# Database (MySQL)',
-      'DB_DRIVER=mysql',
-      'MYSQL_HOST=localhost',
-      'MYSQL_PORT=3306',
-      'MYSQL_USER=root',
-      'MYSQL_PASSWORD=password',
-      'MYSQL_DATABASE=discord_bot',
-      '',
-    );
-  } else if (opts.database === 'mongodb') {
-    lines.push(
-      '# Database (MongoDB)',
-      'DB_DRIVER=mongodb',
-      'MONGO_URI=mongodb://localhost:27017',
-      'MONGO_DB=discord_bot',
-      '',
-    );
-  } else if (opts.database === 'multi') {
-    lines.push(
-      '# Multi-Database Setup (PostgreSQL primary + MongoDB analytics)',
-      'DATABASE_URL=postgres://postgres:password@localhost:5432/discord_bot',
-      'MONGO_URI=mongodb://localhost:27017',
-      'MONGO_DB=bot_analytics',
+      `# Database (${opts.database})`,
+      `DB_DRIVER=${opts.database}`,
+      ...envLinesForDriver(opts.database),
       '',
     );
   }
@@ -274,24 +332,25 @@ function generateIndexTs(opts: InitOptions): string {
   ];
 
   if (opts.database === 'multi') {
+    const primary = opts.multiDb?.primary ?? 'postgres';
+    const secondary = opts.multiDb?.secondary ?? 'mongodb';
+    const secondaryName = opts.multiDb?.secondaryName || 'analytics';
+    const sameDriver = primary === secondary;
     lines.push(
       `  database: {`,
       `    default: 'main',`,
       `    connections: {`,
       `      main: {`,
-      `        driver: 'postgres',`,
-      `        connectionString: process.env.DATABASE_URL,`,
+      ...connectionBlockForDriver(primary, '        '),
       `      },`,
-      `      analytics: {`,
-      `        driver: 'mongodb',`,
-      `        uri: process.env.MONGO_URI ?? 'mongodb://localhost:27017',`,
-      `        dbName: process.env.MONGO_DB ?? 'bot_analytics',`,
+      `      ${secondaryName}: {`,
+      ...connectionBlockForDriver(secondary, '        ', sameDriver ? secondaryName : ''),
       `      },`,
       `    },`,
       `    routing: {`,
       `      repositories: {`,
-      `        audit_logs: 'analytics',`,
-      `        'metrics_*': 'analytics',`,
+      `        audit_logs: '${secondaryName}',`,
+      `        'metrics_*': '${secondaryName}',`,
       `      },`,
       `    },`,
       `  },`,

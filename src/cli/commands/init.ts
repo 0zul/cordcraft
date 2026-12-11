@@ -23,8 +23,10 @@ import {
   sanitizePackageName,
   type DatabaseChoice,
   type InitOptions,
+  type MultiDbSelection,
   type OptionalFeature,
   type PackageManager,
+  type SingleDatabaseDriver,
   type TemplatePreset,
 } from '../templates.js';
 
@@ -45,6 +47,7 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
   let projectName: string;
   let packageManager: PackageManager;
   let database: DatabaseChoice;
+  let multiDb: MultiDbSelection | undefined;
   let features: OptionalFeature[];
   let template: TemplatePreset;
   let shouldInstall = false;
@@ -57,6 +60,13 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
     projectName = argName ?? 'my-cordcraft-bot';
     packageManager = (getStringFlag(parsed.flags, 'pm') as PackageManager) ?? 'bun';
     database = (getStringFlag(parsed.flags, 'db') as DatabaseChoice) ?? 'sqlite';
+    if (database === 'multi') {
+      multiDb = {
+        primary: (getStringFlag(parsed.flags, 'primary-db') as SingleDatabaseDriver) ?? 'postgres',
+        secondary: (getStringFlag(parsed.flags, 'secondary-db') as SingleDatabaseDriver) ?? 'mongodb',
+        secondaryName: getStringFlag(parsed.flags, 'secondary-name') ?? 'analytics',
+      };
+    }
     template = (getStringFlag(parsed.flags, 'template') as TemplatePreset) ?? 'standard';
     features = [];
     if (getBoolFlag(parsed.flags, 'redis')) features.push('redis');
@@ -102,12 +112,52 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
           { value: 'mysql', label: 'MySQL', hint: 'Relational DB' },
           {
             value: 'multi',
-            label: 'Multi-Database (PostgreSQL + MongoDB)',
-            hint: 'Postgres primary + MongoDB analytics/logs routing',
+            label: 'Multi-Database (Custom Combination)',
+            hint: 'Pick any primary + secondary database with routing',
           },
         ],
       }),
     );
+
+    if (database === 'multi') {
+      const driverOptions: { value: SingleDatabaseDriver; label: string; hint: string }[] = [
+        { value: 'postgres', label: 'PostgreSQL', hint: 'Scalable relational DB' },
+        { value: 'mongodb', label: 'MongoDB', hint: 'Document store' },
+        { value: 'mysql', label: 'MySQL', hint: 'Relational DB' },
+        { value: 'sqlite', label: 'SQLite', hint: 'Lightweight local file DB' },
+      ];
+
+      const primary = unwrapCancel(
+        await p.select<SingleDatabaseDriver>({
+          message: 'Select your primary (default) database:',
+          options: driverOptions,
+        }),
+      );
+
+      const secondary = unwrapCancel(
+        await p.select<SingleDatabaseDriver>({
+          message: 'Select your secondary database:',
+          options: driverOptions,
+        }),
+      );
+
+      const secondaryName = unwrapCancel(
+        await p.text({
+          message: 'Name for the secondary connection:',
+          placeholder: 'analytics',
+          initialValue: 'analytics',
+          validate: (val) => {
+            if (!val || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(val.trim())) {
+              return 'Use a valid identifier (e.g. analytics, logs, cache).';
+            }
+            if (val.trim() === 'main') return 'Secondary name cannot be "main".';
+            return undefined;
+          },
+        }),
+      ).trim();
+
+      multiDb = { primary, secondary, secondaryName };
+    }
 
     features = unwrapCancel(
       await p.multiselect<OptionalFeature>({
@@ -188,6 +238,7 @@ export async function runInitCommand(parsed: ParsedArgs): Promise<void> {
     projectName,
     packageManager,
     database,
+    multiDb,
     features,
     template,
     cordcraftSpecifier,

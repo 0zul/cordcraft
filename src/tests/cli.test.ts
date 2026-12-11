@@ -80,6 +80,25 @@ describe('CordCraft CLI', () => {
     assert.ok(nodePkg.dependencies.pg);
     assert.ok(nodePkg.dependencies.mongodb);
 
+    // Custom multi-DB combination (e.g. MongoDB primary + SQLite secondary named 'localCache')
+    const customMulti = generateProjectFiles({
+      projectName: 'Luma Custom',
+      packageManager: 'npm',
+      database: 'multi',
+      multiDb: { primary: 'mongodb', secondary: 'sqlite', secondaryName: 'localCache' },
+      features: [],
+      template: 'minimal',
+    });
+    const customPkg = JSON.parse(customMulti['package.json']!);
+    assert.ok(customPkg.dependencies.mongodb);
+    assert.ok(customPkg.dependencies['better-sqlite3']);
+    assert.strictEqual(customPkg.dependencies.pg, undefined);
+    assert.ok(customMulti['src/index.ts']!.includes('localCache:'));
+    assert.ok(customMulti['src/index.ts']!.includes("driver: 'mongodb'"));
+    assert.ok(customMulti['src/index.ts']!.includes("driver: 'sqlite'"));
+    assert.ok(customMulti['.env.example']!.includes('MONGO_URI='));
+    assert.ok(customMulti['.env.example']!.includes('SQLITE_FILE='));
+
     // Ensure generated code uses real CordCraft APIs
     assert.ok(files['src/index.ts']!.includes("localesDir:"));
     assert.ok(files['src/index.ts']!.includes("defaultTTL: 300"));
