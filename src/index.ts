@@ -55,6 +55,12 @@ export * from './queue/index.js';
 // Fluent UI DSL & Inline Component Handlers
 export * from './ui/index.js';
 
+// External Webhook Ingestion Receiver
+export * from './webhooks/index.js';
+
+// Testing & Mocking Utilities
+export * from './testing/index.js';
+
 // Re-export common discord.js essentials for developer convenience
 export {
   GatewayIntentBits,
