@@ -170,6 +170,10 @@ export class HealthManager {
         res.writeHead(200, { 'Content-Type': 'text/plain; version=0.0.4; charset=utf-8' });
         res.end(metricsText);
       } else {
+        const webhooks = (this.client as any)?.webhooks;
+        if (webhooks && (await webhooks.handleRequest(req, res))) {
+          return;
+        }
         res.writeHead(404, { 'Content-Type': 'text/plain' });
         res.end('Not Found');
       }

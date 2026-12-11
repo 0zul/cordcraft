@@ -34,6 +34,7 @@ import { ShardIPC } from '../sharding/ShardIPC.js';
 import { MassActionQueue } from '../queue/MassActionQueue.js';
 import { EventDiffEngine } from '../events/EventDiffEngine.js';
 import { AuditLogMatcher } from '../events/AuditLogMatcher.js';
+import { WebhookManager } from '../webhooks/WebhookManager.js';
 
 export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   /** Discord Gateway intents. Defaults to [Guilds, GuildVoiceStates] if omitted */
@@ -83,6 +84,7 @@ export class BotClient extends Client {
   public readonly queue: MassActionQueue;
   public readonly diffEngine: EventDiffEngine;
   public readonly auditLogs: AuditLogMatcher;
+  public readonly webhooks: WebhookManager;
   public readonly logger: ILogger;
   public readonly ownerIds: Set<string>;
   private readonly autoDeployConfig?: boolean | string;
@@ -157,6 +159,7 @@ export class BotClient extends Client {
     this.queue = new MassActionQueue();
     this.diffEngine = new EventDiffEngine(this);
     this.auditLogs = new AuditLogMatcher();
+    this.webhooks = new WebhookManager(this);
     this.diffEngine.attach(this);
 
     this.ownerIds = new Set(this.config.bot.ownerIds ?? []);
