@@ -74,3 +74,41 @@ await ctx.paginate(pages, {
   ephemeral: false,
 });
 ```
+
+---
+
+## 5. One-Line Confirmation & Modal Prompts (`ctx.confirm` & `ctx.askModal`)
+
+Prompt the user for confirmation or modal input directly inside a command without registering separate handlers:
+
+```typescript
+import { ButtonStyle, TextInputStyle } from 'discord.js';
+
+// 1. Confirmation dialog -> resolves to boolean
+const confirmed = await ctx.confirm({
+  title: 'Reset Leaderboard?',
+  description: 'This will clear all seasonal XP.',
+  confirmLabel: 'Yes, Reset',
+  confirmStyle: ButtonStyle.Danger,
+  confirmMessage: 'Leaderboard reset!',
+  cancelMessage: 'Cancelled.',
+});
+
+if (!confirmed) return;
+
+// 2. Inline modal prompt -> resolves to ModalContext | null (on timeout)
+const modal = await ctx.askModal({
+  title: 'Ban Reason',
+  fields: [
+    {
+      customId: 'reason',
+      label: 'Why are you banning this member?',
+      style: TextInputStyle.Paragraph,
+      required: true,
+    },
+  ],
+});
+
+if (!modal) return;
+await modal.replySuccess('Banned', `Reason: ${modal.getText('reason')}`);
+```

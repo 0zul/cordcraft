@@ -64,3 +64,9 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 
 ### 🎨 Fluent UI DSL & Inline Components
 - [Fluent UI & Inline Components](./ui/fluent-ui-and-inline-components.md) — `SmartEmbed` conditional fields, markdown formatting helpers, and inline button/select callbacks with automatic TTL and use-limit cleanup.
+
+### 🌐 External Webhooks
+- [Webhook Ingestion Receiver](./webhooks/webhooks.md) — Top.gg vote webhooks, GitHub & Stripe HMAC-SHA256 signature verification, and custom webhook routes served on `HealthManager`.
+
+### 🧪 Testing Harness
+- [Bot Testing Harness](./testing/testing-harness.md) — `createTestClient`, `createMockCommandContext`, `createMockButtonContext`, and `createMockModalContext` under `cordcraft/testing`.

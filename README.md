@@ -50,7 +50,11 @@
   - Race-condition tolerant `AuditLogMatcher` resolves which moderator performed a kick, ban, or channel deletion.
 - 🎨 **Fluent UI DSL & Inline Component Handlers**:
   - Attach button and select menu click handlers inline directly inside commands with automatic TTL and use-limit cleanup.
-  - `SmartEmbed` conditional fields (`addFieldIf`) and `Markdown` text formatting utilities.
+  - One-line confirmation & modal prompts (`ctx.confirm()`, `ctx.askModal()`), `SmartEmbed` conditional fields (`addFieldIf`), and `Markdown` text formatting utilities.
+- 🌐 **External Webhook Ingestion Receiver (`client.webhooks`)**:
+  - Plugs into `client.health.listen(port)` to receive Top.gg votes, GitHub & Stripe HMAC-SHA256 verified webhooks, or custom webhook routes.
+- 🧪 **Built-in Testing Harness (`cordcraft/testing`)**:
+  - `createTestClient()`, `createMockCommandContext()`, `createMockButtonContext()`, and `createMockModalContext()` for fast unit-testing of commands, guards, and components.
 - 🎨 **Beautiful Colored Logging with Pino**:
   - Powered by **Pino** and **`pino-pretty`** out of the box with vibrant colored levels, timestamps, tags, and structured JSON logs.
   - Custom tag namespaces and child loggers (`client.logger.child('Economy')`).
