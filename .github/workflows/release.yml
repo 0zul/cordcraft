@@ -152,5 +152,10 @@ jobs:
             NPM_TAG="next"
           fi
 
+          PROVENANCE_FLAG=""
+          if [ "${{ github.event.repository.private }}" = "false" ]; then
+            PROVENANCE_FLAG="--provenance"
+          fi
+
           echo "Publishing cordcraft@$VERSION to npm (dist-tag: $NPM_TAG)..."
-          npm publish --provenance --access public --tag "$NPM_TAG"
+          npm publish $PROVENANCE_FLAG --access public --tag "$NPM_TAG"
