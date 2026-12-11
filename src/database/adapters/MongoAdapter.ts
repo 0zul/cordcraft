@@ -1,4 +1,4 @@
-import { MongoClient, type Db, type Collection } from 'mongodb';
+import type { MongoClient, Db, Collection } from 'mongodb';
 import { BaseAdapter } from './BaseAdapter.js';
 import type {
   Filter,
@@ -254,9 +254,20 @@ export class MongoAdapter extends BaseAdapter {
   async connect(): Promise<void> {
     if (this.connected && this.client && this.db) return;
 
-    this.client = new MongoClient(this.config.uri, this.config.options);
-    await this.client.connect();
-    this.db = this.client.db(this.config.dbName);
+    const mongoModuleName = 'mongodb';
+    let mongoMod: any;
+    try {
+      mongoMod = await import(mongoModuleName);
+    } catch (err) {
+      throw new Error(
+        `MongoDB driver "mongodb" is not installed. Run "npm install mongodb" (or "bun add mongodb"): ${err}`,
+      );
+    }
+    const MongoClientCtor = mongoMod.MongoClient ?? mongoMod.default?.MongoClient;
+
+    this.client = new MongoClientCtor(this.config.uri, this.config.options);
+    await this.client!.connect();
+    this.db = this.client!.db(this.config.dbName);
     this.connected = true;
   }
 

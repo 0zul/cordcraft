@@ -63,9 +63,22 @@ describe('CordCraft CLI', () => {
 
     const pkg = JSON.parse(files['package.json']!);
     assert.strictEqual(pkg.name, 'luma-bot');
-    assert.ok(pkg.dependencies.pg);
+    // Bun uses native Bun.SQL for postgres, so pg is omitted while mongodb & ioredis are included
+    assert.strictEqual(pkg.dependencies.pg, undefined);
     assert.ok(pkg.dependencies.mongodb);
     assert.ok(pkg.dependencies.ioredis);
+
+    // On npm/Node, pg is included for multi-DB
+    const nodeFiles = generateProjectFiles({
+      projectName: 'Luma Node',
+      packageManager: 'npm',
+      database: 'multi',
+      features: [],
+      template: 'minimal',
+    });
+    const nodePkg = JSON.parse(nodeFiles['package.json']!);
+    assert.ok(nodePkg.dependencies.pg);
+    assert.ok(nodePkg.dependencies.mongodb);
 
     // Ensure generated code uses real CordCraft APIs
     assert.ok(files['src/index.ts']!.includes("localesDir:"));

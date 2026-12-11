@@ -52,6 +52,7 @@ function getDbDependencies(database: DatabaseChoice, pm: PackageManager): {
   const deps: Record<string, string> = {};
   const devDeps: Record<string, string> = {};
 
+  // On Bun, SQLite uses native `bun:sqlite` and PostgreSQL/MySQL use native `Bun.SQL`
   switch (database) {
     case 'sqlite':
       if (pm !== 'bun') {
@@ -60,19 +61,25 @@ function getDbDependencies(database: DatabaseChoice, pm: PackageManager): {
       }
       break;
     case 'postgres':
-      deps['pg'] = '^8.13.3';
-      devDeps['@types/pg'] = '^8.11.11';
+      if (pm !== 'bun') {
+        deps['pg'] = '^8.13.3';
+        devDeps['@types/pg'] = '^8.11.11';
+      }
       break;
     case 'mysql':
-      deps['mysql2'] = '^3.12.0';
+      if (pm !== 'bun') {
+        deps['mysql2'] = '^3.12.0';
+      }
       break;
     case 'mongodb':
       deps['mongodb'] = '^6.13.0';
       break;
     case 'multi':
-      deps['pg'] = '^8.13.3';
+      if (pm !== 'bun') {
+        deps['pg'] = '^8.13.3';
+        devDeps['@types/pg'] = '^8.11.11';
+      }
       deps['mongodb'] = '^6.13.0';
-      devDeps['@types/pg'] = '^8.11.11';
       break;
   }
 

@@ -1,4 +1,4 @@
-import pg from 'pg';
+import type pg from 'pg';
 import { BaseAdapter } from './BaseAdapter.js';
 import { matchesFilter, sortItems } from '../filterUtils.js';
 import type {
@@ -30,9 +30,11 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
           data JSONB NOT NULL,
           created_at BIGINT NOT NULL,
           updated_at BIGINT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS "idx_${this.tableName}_updated" ON "${this.tableName}" (updated_at);
+        )
       `);
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS "idx_${this.tableName}_updated" ON "${this.tableName}" (updated_at)`,
+      );
       this.tableReady = true;
     } finally {
       client.release();
@@ -329,9 +331,30 @@ export class PostgresKeyValueStore<V = unknown> implements KeyValueStore<V> {
   }
 }
 
+function createBunPostgresPool(bunSql: any): pg.Pool {
+  const runQuery = async (sql: string, params?: any[]) => {
+    const res = params && params.length > 0 ? await bunSql.unsafe(sql, params) : await bunSql.unsafe(sql);
+    const rows = Array.isArray(res) ? Array.from(res) : [];
+    const rowCount = typeof res?.count === 'number' ? res.count : rows.length;
+    return { rows, rowCount };
+  };
+
+  return {
+    query: runQuery,
+    connect: async () => ({
+      query: runQuery,
+      release: () => {},
+    }),
+    end: async () => {
+      await bunSql.close();
+    },
+  } as unknown as pg.Pool;
+}
+
 export class PostgresAdapter extends BaseAdapter {
   readonly driver = 'postgres';
   private pool: pg.Pool | null = null;
+  private rawClient: any = null;
   private readonly config: PostgresConfig;
 
   constructor(config: PostgresConfig) {
@@ -341,6 +364,39 @@ export class PostgresAdapter extends BaseAdapter {
 
   async connect(): Promise<void> {
     if (this.connected && this.pool) return;
+
+    const bunGlobal = (globalThis as any).Bun;
+    if (typeof bunGlobal?.SQL === 'function') {
+      const bunSql = this.config.connectionString
+        ? new bunGlobal.SQL(this.config.connectionString)
+        : new bunGlobal.SQL({
+            adapter: 'postgres',
+            hostname: this.config.host ?? 'localhost',
+            port: this.config.port ?? 5432,
+            username: this.config.user,
+            password: this.config.password,
+            database: this.config.database,
+            tls: this.config.ssl,
+            max: this.config.maxConnections ?? 10,
+          });
+
+      await bunSql.unsafe('SELECT 1');
+      this.rawClient = bunSql;
+      this.pool = createBunPostgresPool(bunSql);
+      this.connected = true;
+      return;
+    }
+
+    const pgModuleName = 'pg';
+    let pgMod: any;
+    try {
+      pgMod = await import(pgModuleName);
+    } catch (err) {
+      throw new Error(
+        `PostgreSQL driver "pg" is not installed. Run "npm install pg" (or run on Bun to use native Bun.SQL): ${err}`,
+      );
+    }
+    const PoolCtor = pgMod.default?.Pool ?? pgMod.Pool;
 
     const poolConfig: pg.PoolConfig = this.config.connectionString
       ? { connectionString: this.config.connectionString }
@@ -354,9 +410,10 @@ export class PostgresAdapter extends BaseAdapter {
           max: this.config.maxConnections ?? 10,
         };
 
-    this.pool = new pg.Pool(poolConfig);
+    this.pool = new PoolCtor(poolConfig);
+    this.rawClient = this.pool;
     // Test connection
-    const client = await this.pool.connect();
+    const client = await this.pool!.connect();
     client.release();
     this.connected = true;
   }
@@ -365,6 +422,7 @@ export class PostgresAdapter extends BaseAdapter {
     if (!this.connected || !this.pool) return;
     await this.pool.end();
     this.pool = null;
+    this.rawClient = null;
     this.connected = false;
   }
 
@@ -386,6 +444,7 @@ export class PostgresAdapter extends BaseAdapter {
   }
 
   getRawClient<Client = pg.Pool>(): Client {
-    return this.assertConnected() as unknown as Client;
+    this.assertConnected();
+    return this.rawClient as unknown as Client;
   }
 }

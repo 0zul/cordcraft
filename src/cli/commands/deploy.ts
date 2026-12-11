@@ -1,7 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as p from '@clack/prompts';
-import { BotClient } from '../../core/BotClient.js';
 import { getBoolFlag, getStringFlag, type ParsedArgs } from '../args.js';
 
 export async function runDeployCommand(parsed: ParsedArgs): Promise<void> {
@@ -17,6 +16,7 @@ export async function runDeployCommand(parsed: ParsedArgs): Promise<void> {
     process.exit(1);
   }
 
+  const { BotClient } = await import('../../core/BotClient.js');
   const client = new BotClient({
     logger: { provider: 'console', level: 'error' },
   });

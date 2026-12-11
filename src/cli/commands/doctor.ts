@@ -165,6 +165,14 @@ export function runDoctorChecks(cwd: string): DoctorReport {
         });
         continue;
       }
+      if ((drv === 'postgres' || drv === 'postgresql' || drv === 'mysql') && isBun && typeof (globalThis as any).Bun?.SQL === 'function') {
+        checks.push({
+          label: `Database driver (${drv})`,
+          status: 'ok',
+          detail: 'Using native Bun.SQL',
+        });
+        continue;
+      }
       const installed = hasDependency(pkg, pkgName);
       checks.push({
         label: `Database driver (${drv})`,
