@@ -4,6 +4,9 @@
   "description": "An extensive, developer-friendly, fully-typed Discord Bot Framework with multi-database support (MongoDB, PostgreSQL, MySQL, SQLite) out of the box.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "cordcraft": "./dist/cli/index.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -45,6 +48,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
+    "@clack/prompts": "^1.9.0",
     "dotenv": "^16.4.7",
     "pino": "^10.4.0",
     "pino-pretty": "^13.2.0",
