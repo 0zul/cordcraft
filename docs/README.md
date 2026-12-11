@@ -17,6 +17,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 
 ### ⚡ Commands & Routing
 - [Slash Commands](./commands/slash-commands.md) — Authoring commands with `defineCommand`, typed options, autocompletion, and guards.
+- [Prefix Commands](./commands/prefix-commands.md) — Message commands (`definePrefixCommand`), aliases, quoted arguments, mention prefix, and dynamic per-guild DB prefixes.
 - [Subcommands & CommandBuilder](./commands/subcommands.md) — Declarative subcommands, groups, and fluent chainable `CommandBuilder`.
 - [Context Menu Commands](./commands/context-menus.md) — Right-click User & Message context commands (`defineUserCommand`, `defineMessageCommand`).
 - [Smart Deployment & Sync](./commands/deployment.md) — Zero-redundant REST API diffing, duplicate command policies, and deployment scopes.
