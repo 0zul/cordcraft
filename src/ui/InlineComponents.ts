@@ -7,6 +7,7 @@ import {
 import type { BotClient } from '../core/BotClient.js';
 import type { ButtonDefinition, SelectMenuDefinition } from '../components/types.js';
 import type { InlineButtonOptions, InlineSelectMenuOptions } from './types.js';
+import { resolveButtonEmoji } from '../helpers/Emojis.js';
 
 let inlineCounter = 0;
 function generateInlineCustomId(prefix: string): string {
@@ -22,7 +23,7 @@ export class InlineButton {
     const builder = new ButtonBuilder();
 
     if (options.label) builder.setLabel(options.label);
-    if (options.emoji) builder.setEmoji(options.emoji);
+    if (options.emoji) builder.setEmoji(resolveButtonEmoji(options.emoji as any));
     if (options.disabled !== undefined) builder.setDisabled(options.disabled);
 
     if (options.url) {

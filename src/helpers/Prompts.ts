@@ -14,6 +14,11 @@ import {
 } from 'discord.js';
 import type { BotClient } from '../core/BotClient.js';
 import { CustomEmbed } from './Embeds.js';
+import {
+  getFrameworkEmojis,
+  resolveButtonEmoji,
+  type EmojiInput,
+} from './Emojis.js';
 
 export type PromptableInteraction =
   | ChatInputCommandInteraction
@@ -32,6 +37,10 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   /** Cancel button label (defaults to 'Cancel') */
   cancelLabel?: string;
+  /** Optional emoji on the Confirm button (supports Unicode or custom `<:name:id>`) */
+  confirmEmoji?: EmojiInput;
+  /** Optional emoji on the Cancel button (supports Unicode or custom `<:name:id>`) */
+  cancelEmoji?: EmojiInput;
   /** Confirm button style (defaults to ButtonStyle.Success) */
   confirmStyle?: ButtonStyle;
   /** Cancel button style (defaults to ButtonStyle.Secondary) */
@@ -94,19 +103,27 @@ export async function createConfirmPrompt(
   const authorIdOnly = opts.authorIdOnly ?? true;
   const ephemeral = opts.ephemeral ?? true;
 
-  const buildRow = (disabled: boolean) =>
-    new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder()
-        .setCustomId(confirmId)
-        .setLabel(opts.confirmLabel ?? 'Confirm')
-        .setStyle(opts.confirmStyle ?? ButtonStyle.Success)
-        .setDisabled(disabled),
-      new ButtonBuilder()
-        .setCustomId(cancelId)
-        .setLabel(opts.cancelLabel ?? 'Cancel')
-        .setStyle(opts.cancelStyle ?? ButtonStyle.Secondary)
-        .setDisabled(disabled),
-    );
+  const defaultEmojis = getFrameworkEmojis();
+  const confirmEmoji = opts.confirmEmoji ?? defaultEmojis.confirm;
+  const cancelEmoji = opts.cancelEmoji ?? defaultEmojis.cancel;
+
+  const buildRow = (disabled: boolean) => {
+    const confirmBtn = new ButtonBuilder()
+      .setCustomId(confirmId)
+      .setLabel(opts.confirmLabel ?? 'Confirm')
+      .setStyle(opts.confirmStyle ?? ButtonStyle.Success)
+      .setDisabled(disabled);
+    if (confirmEmoji) confirmBtn.setEmoji(resolveButtonEmoji(confirmEmoji));
+
+    const cancelBtn = new ButtonBuilder()
+      .setCustomId(cancelId)
+      .setLabel(opts.cancelLabel ?? 'Cancel')
+      .setStyle(opts.cancelStyle ?? ButtonStyle.Secondary)
+      .setDisabled(disabled);
+    if (cancelEmoji) cancelBtn.setEmoji(resolveButtonEmoji(cancelEmoji));
+
+    return new ActionRowBuilder<ButtonBuilder>().addComponents(confirmBtn, cancelBtn);
+  };
 
   const embeds: EmbedBuilder[] = [];
   if (opts.embed) {

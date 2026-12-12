@@ -8,11 +8,25 @@ import {
   type InteractionReplyOptions,
   type Message,
 } from 'discord.js';
+import {
+  getFrameworkEmojis,
+  resolveButtonEmoji,
+  type EmojiInput,
+} from './Emojis.js';
+
+export interface PaginationEmojis {
+  firstPage?: EmojiInput;
+  prevPage?: EmojiInput;
+  nextPage?: EmojiInput;
+  lastPage?: EmojiInput;
+}
 
 export interface PaginationOptions {
   timeoutMs?: number;
   ephemeral?: boolean;
   authorIdOnly?: boolean;
+  /** Override navigation button emojis (supports Unicode or custom `<:name:id>` emojis) */
+  emojis?: PaginationEmojis;
 }
 
 export async function createPaginator(
@@ -39,16 +53,22 @@ export async function createPaginator(
   const timeoutMs = options.timeoutMs ?? 120_000;
   const authorId = interaction.user.id;
 
+  const defaults = getFrameworkEmojis();
+  const firstEmoji = resolveButtonEmoji(options.emojis?.firstPage ?? defaults.firstPage);
+  const prevEmoji = resolveButtonEmoji(options.emojis?.prevPage ?? defaults.prevPage);
+  const nextEmoji = resolveButtonEmoji(options.emojis?.nextPage ?? defaults.nextPage);
+  const lastEmoji = resolveButtonEmoji(options.emojis?.lastPage ?? defaults.lastPage);
+
   const getRow = (disabled = false): ActionRowBuilder<ButtonBuilder> => {
     return new ActionRowBuilder<ButtonBuilder>().addComponents(
       new ButtonBuilder()
         .setCustomId('page_first')
-        .setLabel('⏮️')
+        .setEmoji(firstEmoji)
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(disabled || currentPage === 0),
       new ButtonBuilder()
         .setCustomId('page_prev')
-        .setLabel('◀️')
+        .setEmoji(prevEmoji)
         .setStyle(ButtonStyle.Primary)
         .setDisabled(disabled || currentPage === 0),
       new ButtonBuilder()
@@ -58,12 +78,12 @@ export async function createPaginator(
         .setDisabled(true),
       new ButtonBuilder()
         .setCustomId('page_next')
-        .setLabel('▶️')
+        .setEmoji(nextEmoji)
         .setStyle(ButtonStyle.Primary)
         .setDisabled(disabled || currentPage === pages.length - 1),
       new ButtonBuilder()
         .setCustomId('page_last')
-        .setLabel('⏭️')
+        .setEmoji(lastEmoji)
         .setStyle(ButtonStyle.Secondary)
         .setDisabled(disabled || currentPage === pages.length - 1),
     );
