@@ -14,6 +14,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 - [BotClient Architecture](./core/bot-client.md) — Client lifecycle, options, graceful shutdown, and signal handling.
 - [Interaction Contexts](./core/context.md) — `CommandContext`, `UserCommandContext`, `MessageCommandContext`, response helpers, and preset embeds.
 - [Logger & Observability](./core/logger.md) — Pino integration, pretty colorized output, tags, and structured JSON logs.
+- [Global Error Boundary](./core/error-boundary.md) — Intercept unhandled command, component, and event errors with `client.onError(...)`.
 
 ### ⚡ Commands & Routing
 - [Slash Commands](./commands/slash-commands.md) — Authoring commands with `defineCommand`, typed options, autocompletion, and guards.
@@ -27,6 +28,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 - [Multi-Database Allocation & Routing](./database/multi-database-routing.md) — Connect multiple databases simultaneously (e.g., Postgres + MongoDB) and allocate repositories & KV namespaces declaratively.
 - [Type-Safe Repositories](./database/repository.md) — Typed CRUD operations, advanced query operators (`$gte`, `$in`, `$like`), and pagination.
 - [Key-Value Store](./database/key-value-store.md) — Namespace stores for guild settings, user caches, and TTL expiration.
+- [Database Migrations](./database/migrations.md) — Lightweight versioned `up()`/`down()` migration runner across all drivers and Multi-DB connections.
 
 ### 🛡️ Guards & Middleware Pipeline
 - [Guards & Middleware](./guards-and-middleware/guards.md) — Global middlewares (`client.use`), custom guards (`defineGuard`), and the catalog of **22 built-in guards** with dynamic database resolvers.
@@ -66,6 +68,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 
 ### 🎨 Fluent UI DSL & Inline Components
 - [Fluent UI & Inline Components](./ui/fluent-ui-and-inline-components.md) — `SmartEmbed` conditional fields, markdown formatting helpers, and inline button/select callbacks with automatic TTL and use-limit cleanup.
+- [Custom Framework Emojis](./ui/custom-emojis.md) — Override built-in embed, paginator, and prompt button emojis with custom Discord emojis (`<:name:id>` / `<a:name:id>`).
 
 ### 🌐 External Webhooks
 - [Webhook Ingestion Receiver](./webhooks/webhooks.md) — Top.gg vote webhooks, GitHub & Stripe HMAC-SHA256 signature verification, and custom webhook routes served on `HealthManager`.
