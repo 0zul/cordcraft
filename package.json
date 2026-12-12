@@ -1,6 +1,6 @@
 {
   "name": "cordcraft",
-  "version": "1.1.0-beta.1",
+  "version": "1.1.0-beta.2",
   "description": "An extensive, developer-friendly, fully-typed Discord Bot Framework with multi-database support (MongoDB, PostgreSQL, MySQL, SQLite) out of the box.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
