@@ -16,6 +16,7 @@ export class EventManager {
         await event.run(this.client, ...args);
       } catch (error) {
         this.client.logger.error(`Error in event listener "${String(event.name)}":`, error);
+        await this.client.handleError(error, 'event', { name: String(event.name) });
       }
     };
 

@@ -36,6 +36,16 @@ import { MassActionQueue } from '../queue/MassActionQueue.js';
 import { EventDiffEngine } from '../events/EventDiffEngine.js';
 import { AuditLogMatcher } from '../events/AuditLogMatcher.js';
 import { WebhookManager } from '../webhooks/WebhookManager.js';
+import {
+  ErrorBoundary,
+  type ErrorSource,
+  type GlobalErrorHandler,
+} from './ErrorBoundary.js';
+import {
+  configureEmojis,
+  getFrameworkEmojis,
+  type FrameworkEmojis,
+} from '../helpers/Emojis.js';
 
 export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   /** Discord Gateway intents. Defaults to [Guilds, GuildVoiceStates] if omitted */
@@ -79,6 +89,12 @@ export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
    * Defaults to `true`.
    */
   mentionPrefix?: boolean;
+  /**
+   * Customize emojis used across embeds, paginator buttons, and confirmation prompts.
+   * Accepts Unicode emojis (`'✨'`), custom Discord emojis (`'<:ok:123456789>'`),
+   * or Discord emoji objects (`{ id, name, animated }`).
+   */
+  emojis?: Partial<FrameworkEmojis>;
 }
 
 export class BotClient extends Client {
@@ -100,6 +116,7 @@ export class BotClient extends Client {
   public readonly diffEngine: EventDiffEngine;
   public readonly auditLogs: AuditLogMatcher;
   public readonly webhooks: WebhookManager;
+  public readonly errors: ErrorBoundary;
   public readonly logger: ILogger;
   public readonly ownerIds: Set<string>;
   private readonly autoDeployConfig?: boolean | string;
@@ -177,7 +194,12 @@ export class BotClient extends Client {
     this.diffEngine = new EventDiffEngine(this);
     this.auditLogs = new AuditLogMatcher();
     this.webhooks = new WebhookManager(this);
+    this.errors = new ErrorBoundary();
     this.diffEngine.attach(this);
+
+    if (options.emojis) {
+      configureEmojis(options.emojis);
+    }
 
     this.ownerIds = new Set(this.config.bot.ownerIds ?? []);
     this.autoDeployConfig = this.config.commands.autoDeploy;
@@ -303,6 +325,45 @@ export class BotClient extends Client {
    */
   async deployCommands(guildId?: string, options?: DeployOptions): Promise<DeployResult> {
     return this.commands.deploy(guildId, options);
+  }
+
+  /**
+   * Register a global error boundary handler for unhandled errors across commands,
+   * prefix commands, components, and events. Return `true` to suppress the default error reply.
+   */
+  onError(handler: GlobalErrorHandler): () => void {
+    return this.errors.addHandler(handler);
+  }
+
+  /**
+   * Internal/public helper to dispatch an error through the global ErrorBoundary.
+   */
+  async handleError(
+    error: unknown,
+    source: ErrorSource,
+    details?: { name?: string; ctx?: any },
+  ): Promise<boolean> {
+    return this.errors.dispatch({
+      error,
+      source,
+      name: details?.name,
+      ctx: details?.ctx,
+      client: this,
+    });
+  }
+
+  /**
+   * Update customizable framework emojis (embeds, paginator, confirm buttons) at runtime.
+   */
+  setEmojis(overrides: Partial<FrameworkEmojis>): FrameworkEmojis {
+    return configureEmojis(overrides);
+  }
+
+  /**
+   * Get the currently active framework emojis.
+   */
+  getEmojis(): FrameworkEmojis {
+    return getFrameworkEmojis();
   }
 
   /**
