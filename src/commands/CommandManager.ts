@@ -39,6 +39,40 @@ export function parsePrefixArgs(input: string): string[] {
 
 export type DuplicatePolicy = 'warn' | 'ignore' | 'replace' | 'throw';
 
+export type CatalogCommandKind = 'slash' | 'prefix' | 'user' | 'message';
+
+export interface CatalogCommandEntry {
+  name: string;
+  kind: CatalogCommandKind;
+  description: string;
+  category: string;
+  aliases?: string[];
+  usage?: string;
+  cooldown?: number;
+  guildOnly?: boolean;
+  ownerOnly?: boolean;
+  options?: { name: string; description: string; required?: boolean }[];
+  subcommands?: { name: string; description: string }[];
+  groups?: { name: string; description: string; subcommands: { name: string; description: string }[] }[];
+}
+
+export interface CommandCatalogOptions {
+  /** Include owner-only commands in the catalog (defaults to false) */
+  includeOwnerOnly?: boolean;
+  /** Optional category filter (case-insensitive) */
+  category?: string;
+  /** Optional command kind filter */
+  kinds?: CatalogCommandKind[];
+  /** Fallback category name for uncategorized commands (defaults to 'General') */
+  defaultCategory?: string;
+}
+
+export interface CommandCatalog {
+  total: number;
+  categories: Record<string, CatalogCommandEntry[]>;
+  all: CatalogCommandEntry[];
+}
+
 export interface RegisterOptions {
   /** How to handle registering a command with a name that is already registered. Default: 'warn' */
   duplicatePolicy?: DuplicatePolicy;
@@ -328,6 +362,119 @@ export class CommandManager {
     return this.prefixCommands;
   }
 
+  /**
+   * Build a structured, category-grouped catalog of all registered slash, prefix,
+   * user context, and message context commands — ideal for `/help` menus and dashboards.
+   */
+  getCatalog(options: CommandCatalogOptions = {}): CommandCatalog {
+    const includeOwnerOnly = options.includeOwnerOnly ?? false;
+    const defaultCategory = options.defaultCategory ?? 'General';
+    const allowedKinds = options.kinds ? new Set(options.kinds) : null;
+    const categoryFilter = options.category?.toLowerCase();
+
+    const entries: CatalogCommandEntry[] = [];
+
+    const pushIfMatches = (entry: CatalogCommandEntry) => {
+      if (!includeOwnerOnly && entry.ownerOnly) return;
+      if (allowedKinds && !allowedKinds.has(entry.kind)) return;
+      if (categoryFilter && entry.category.toLowerCase() !== categoryFilter) return;
+      entries.push(entry);
+    };
+
+    for (const cmd of this.commands.values()) {
+      const subcommands = cmd.subcommands
+        ? Object.entries(cmd.subcommands).map(([name, s]) => ({
+            name,
+            description: s.description,
+          }))
+        : undefined;
+      const groups = cmd.groups
+        ? Object.entries(cmd.groups).map(([name, g]) => ({
+            name,
+            description: g.description,
+            subcommands: Object.entries(g.subcommands).map(([sn, s]) => ({
+              name: sn,
+              description: s.description,
+            })),
+          }))
+        : undefined;
+      const simpleOptions = cmd.options
+        ?.filter((o: any) => o.type !== 1 && o.type !== 2)
+        .map((o: any) => ({
+          name: o.name,
+          description: o.description,
+          required: Boolean(o.required),
+        }));
+
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'slash',
+        description: cmd.description,
+        category: cmd.category ?? defaultCategory,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+        options: simpleOptions && simpleOptions.length > 0 ? simpleOptions : undefined,
+        subcommands,
+        groups,
+      });
+    }
+
+    for (const cmd of this.prefixCommands.values()) {
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'prefix',
+        description: cmd.description ?? '',
+        category: cmd.category ?? defaultCategory,
+        aliases: cmd.aliases,
+        usage: cmd.usage,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+      });
+    }
+
+    for (const cmd of this.userCommands.values()) {
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'user',
+        description: 'User Context Menu Command',
+        category: cmd.category ?? defaultCategory,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+      });
+    }
+
+    for (const cmd of this.messageCommands.values()) {
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'message',
+        description: 'Message Context Menu Command',
+        category: cmd.category ?? defaultCategory,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+      });
+    }
+
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    const categories: Record<string, CatalogCommandEntry[]> = {};
+    for (const entry of entries) {
+      if (!categories[entry.category]) {
+        categories[entry.category] = [];
+      }
+      categories[entry.category]!.push(entry);
+    }
+
+    return {
+      total: entries.length,
+      categories,
+      all: entries,
+    };
+  }
+
   get(name: string): SlashCommandDefinition | undefined {
     return this.commands.get(name);
   }
@@ -611,11 +758,17 @@ export class CommandManager {
       this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'error' });
       this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
       this.client.logger.error(`Error executing command "/${command.name}":`, error);
-      const errorMessage = 'An unexpected error occurred while running this command.';
-      if (interaction.deferred || interaction.replied) {
-        await ctx.replyError('Execution Error', errorMessage);
-      } else {
-        await ctx.replyError('Execution Error', errorMessage, true);
+      const handled = await this.client.handleError(error, 'slash', {
+        name: command.name,
+        ctx,
+      });
+      if (!handled) {
+        const errorMessage = 'An unexpected error occurred while running this command.';
+        if (interaction.deferred || interaction.replied) {
+          await ctx.replyError('Execution Error', errorMessage);
+        } else {
+          await ctx.replyError('Execution Error', errorMessage, true);
+        }
       }
     }
   }
@@ -857,7 +1010,13 @@ export class CommandManager {
       this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'error' });
       this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
       this.client.logger.error(`Error executing prefix command "${matchedPrefix}${command.name}":`, error);
-      await ctx.replyError('Execution Error', 'An unexpected error occurred while running this command.');
+      const handled = await this.client.handleError(error, 'prefix', {
+        name: command.name,
+        ctx,
+      });
+      if (!handled) {
+        await ctx.replyError('Execution Error', 'An unexpected error occurred while running this command.');
+      }
     }
   }
 }
