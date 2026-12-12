@@ -1,4 +1,13 @@
 import { SqliteAdapter } from './adapters/SqliteAdapter.js';
+import {
+  getAppliedMigrations,
+  rollbackMigrations,
+  runMigrations,
+  type AppliedMigrationRecord,
+  type Migration,
+  type MigrationResult,
+  type RollbackResult,
+} from './MigrationRunner.js';
 import { PostgresAdapter } from './adapters/PostgresAdapter.js';
 import { MysqlAdapter } from './adapters/MysqlAdapter.js';
 import { MongoAdapter } from './adapters/MongoAdapter.js';
@@ -538,5 +547,26 @@ export class DatabaseManager {
    */
   raw<Client = unknown>(connectionName?: string): Client {
     return this.getConnection(connectionName).raw<Client>();
+  }
+
+  /**
+   * Run pending versioned database migrations sequentially (supports Multi-DB connections).
+   */
+  async migrate(migrations: Migration[]): Promise<MigrationResult> {
+    return runMigrations(this, migrations);
+  }
+
+  /**
+   * Roll back the last N applied migrations using their `down()` handlers.
+   */
+  async rollbackMigrations(migrations: Migration[], steps = 1): Promise<RollbackResult> {
+    return rollbackMigrations(this, migrations, steps);
+  }
+
+  /**
+   * List applied migrations recorded on a given connection (defaults to default connection).
+   */
+  async getAppliedMigrations(connectionName?: string): Promise<AppliedMigrationRecord[]> {
+    return getAppliedMigrations(this, connectionName);
   }
 }
