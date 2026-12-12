@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert';
-import { isPrerelease, generateChangelog } from './release-changelog.ts';
+import { isPrerelease, generateChangelog, resolveSafeOutputPath } from './release-changelog.ts';
 
 describe('GitHub Release & Pre-release Changelog Generator', () => {
   describe('isPrerelease', () => {
@@ -59,6 +59,21 @@ describe('GitHub Release & Pre-release Changelog Generator', () => {
       const output = generateChangelog({ version: 'v1.1.0-rc.1', prerelease: false });
       assert.ok(output.includes('# Release v1.1.0-rc.1'));
       assert.ok(!output.includes('> [!WARNING]'));
+    });
+
+    test('rejects path traversal in outputFile and invalid git refs', () => {
+      assert.throws(() => resolveSafeOutputPath('../outside.md'), /Invalid output path/);
+      assert.throws(() => resolveSafeOutputPath('/etc/passwd'), /Invalid output path/);
+      assert.ok(resolveSafeOutputPath('RELEASE_CHANGELOG.md').endsWith('RELEASE_CHANGELOG.md'));
+
+      assert.throws(
+        () => generateChangelog({ version: 'v1.0.0', from: '--exec=whoami' }),
+        /Invalid git ref/,
+      );
+      assert.throws(
+        () => generateChangelog({ version: 'v1.0.0', from: 'v1.0.0; rm -rf /' }),
+        /Invalid git ref/,
+      );
     });
   });
 });

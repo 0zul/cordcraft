@@ -1,6 +1,6 @@
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 
 interface CommitInfo {
   hash: string;
@@ -13,16 +13,45 @@ interface CommitInfo {
   description: string;
 }
 
-function runGit(cmd: string): string {
+const SAFE_GIT_REF_REGEX = /^[A-Za-z0-9][A-Za-z0-9._/~^-]*$/;
+
+function assertSafeGitRef(ref: string): string {
+  const trimmed = ref.trim();
+  if (!SAFE_GIT_REF_REGEX.test(trimmed) || trimmed.includes('..')) {
+    throw new Error(`Invalid git ref: "${ref}"`);
+  }
+  return trimmed;
+}
+
+/**
+ * Resolves an output file path and ensures it stays strictly within `baseDir`
+ * to prevent path traversal attacks.
+ */
+export function resolveSafeOutputPath(outputFile: string, baseDir: string = process.cwd()): string {
+  const resolvedBase = resolve(baseDir);
+  const resolvedTarget = resolve(resolvedBase, outputFile);
+  const rel = relative(resolvedBase, resolvedTarget);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error(
+      `Invalid output path "${outputFile}": output file must be within the current working directory.`,
+    );
+  }
+  return resolvedTarget;
+}
+
+function runGit(args: string[]): string {
   try {
-    return execSync(cmd, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+    return execFileSync('git', args, {
+      encoding: 'utf-8',
+      stdio: ['pipe', 'pipe', 'ignore'],
+    }).trim();
   } catch {
     return '';
   }
 }
 
 function getRepoInfo(): { owner: string; repo: string; url: string } {
-  const remoteUrl = runGit('git config --get remote.origin.url');
+  const remoteUrl = runGit(['config', '--get', 'remote.origin.url']);
   let owner = '0zul';
   let repo = 'cordcraft';
 
@@ -43,17 +72,18 @@ function getRepoInfo(): { owner: string; repo: string; url: string } {
 }
 
 function getPreviousTag(currentVersion?: string): string | null {
-  const rawTags = runGit('git tag --merged HEAD --sort=-creatordate');
+  const rawTags = runGit(['tag', '--merged', 'HEAD', '--sort=-creatordate']);
   if (!rawTags) return null;
 
   const cleanVersion = currentVersion ? currentVersion.replace(/^v/, '') : null;
-  const headHash = runGit('git rev-parse HEAD');
+  const headHash = runGit(['rev-parse', 'HEAD']);
   const tags = rawTags.split('\n').map((t) => t.trim()).filter(Boolean);
 
   for (const tag of tags) {
     const cleanTag = tag.replace(/^v/, '');
     if (cleanTag === cleanVersion) continue;
-    const tagHash = runGit(`git rev-list -n 1 ${tag}`);
+    if (!SAFE_GIT_REF_REGEX.test(tag)) continue;
+    const tagHash = runGit(['rev-list', '-n', '1', tag]);
     if (headHash && tagHash === headHash) continue;
     return tag;
   }
@@ -62,7 +92,7 @@ function getPreviousTag(currentVersion?: string): string | null {
 }
 
 function getInitialCommit(): string {
-  const rootCommits = runGit('git rev-list --max-parents=0 HEAD');
+  const rootCommits = runGit(['rev-list', '--max-parents=0', 'HEAD']);
   return rootCommits.split('\n')[0] || '';
 }
 
@@ -93,9 +123,9 @@ function parseCommitMessage(line: string): CommitInfo | null {
 }
 
 function getCommits(fromRef: string | null, toRef = 'HEAD'): CommitInfo[] {
-  const range = fromRef ? `${fromRef}..${toRef}` : toRef;
-  const format = '%H|%h|%an|%as|%s';
-  const rawLog = runGit(`git log ${range} --format="${format}"`);
+  const safeTo = assertSafeGitRef(toRef);
+  const range = fromRef ? `${assertSafeGitRef(fromRef)}..${safeTo}` : safeTo;
+  const rawLog = runGit(['log', range, '--format=%H|%h|%an|%as|%s']);
 
   if (!rawLog) return [];
 
@@ -228,8 +258,9 @@ export function generateChangelog(options: ChangelogOptions = {}): string {
   const result = sections.join('\n');
 
   if (options.outputFile) {
-    writeFileSync(resolve(options.outputFile), result, 'utf-8');
-    console.log(`Release changelog written to: ${options.outputFile}`);
+    const safeOutputPath = resolveSafeOutputPath(options.outputFile);
+    writeFileSync(safeOutputPath, result, 'utf-8');
+    console.log(`Release changelog written to: ${safeOutputPath}`);
   }
 
   return result;
