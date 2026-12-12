@@ -39,6 +39,62 @@ export interface MongoConfig {
 
 export type DatabaseConfig = SqliteConfig | PostgresConfig | MysqlConfig | MongoConfig;
 
+/**
+ * Routing rules that allocate repositories (tables/collections) and
+ * key-value store namespaces to specific named database connections.
+ *
+ * Keys may be exact names (e.g. `'audit_logs'`) or wildcard patterns using `*`
+ * (e.g. `'analytics_*'`, `'logs:*'`, `'*_archive'`). Exact matches take precedence
+ * over wildcards, and more specific wildcards take precedence over broader ones.
+ */
+export interface DatabaseRoutingConfig {
+  /** Map repository/table/collection names (or `*` patterns) to a named connection */
+  repositories?: Record<string, string>;
+  /** Map KeyValueStore namespaces (or `*` patterns) to a named connection */
+  keyValueStores?: Record<string, string>;
+  /** Default connection name for repositories not matched by any rule (falls back to `default`) */
+  defaultRepository?: string;
+  /** Default connection name for key-value stores not matched by any rule (falls back to `default`) */
+  defaultKeyValueStore?: string;
+}
+
+/**
+ * Multi-database configuration supporting multiple named connections
+ * (e.g. PostgreSQL as main DB + MongoDB for analytics/logs + SQLite for local state)
+ * with declarative workload routing.
+ */
+export interface MultiDatabaseConfig {
+  /** Map of connection names (e.g. 'main', 'analytics', 'logs') to their driver configurations */
+  connections: Record<string, DatabaseConfig>;
+  /** Name of the default/primary connection. Defaults to 'default', 'main', or the first declared connection. */
+  default?: string;
+  /** Declarative allocation rules mapping repositories and key-value stores to named connections */
+  routing?: DatabaseRoutingConfig;
+}
+
+/**
+ * Unified database setup configuration: accepts either a single DatabaseConfig
+ * or a MultiDatabaseConfig with named connections and workload routing.
+ */
+export type DatabaseSetupConfig = DatabaseConfig | MultiDatabaseConfig;
+
+export interface DatabaseConnectionInfo {
+  name: string;
+  driver: DatabaseDriver;
+  connected: boolean;
+  isDefault: boolean;
+}
+
+export function isMultiDatabaseConfig(config: unknown): config is MultiDatabaseConfig {
+  return (
+    typeof config === 'object' &&
+    config !== null &&
+    'connections' in config &&
+    typeof (config as MultiDatabaseConfig).connections === 'object' &&
+    (config as MultiDatabaseConfig).connections !== null
+  );
+}
+
 export type QueryOperator<T> = {
   $eq?: T;
   $ne?: T;

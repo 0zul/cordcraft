@@ -76,6 +76,31 @@ export class ComponentManager {
     return this;
   }
 
+  unregister(item: ButtonDefinition | SelectMenuDefinition | ModalDefinition): boolean {
+    const btnIdx = this.buttons.indexOf(item as any);
+    if (btnIdx !== -1) {
+      this.buttons.splice(btnIdx, 1);
+      return true;
+    }
+    const menuIdx = this.selectMenus.indexOf(item as any);
+    if (menuIdx !== -1) {
+      this.selectMenus.splice(menuIdx, 1);
+      return true;
+    }
+    const modalIdx = this.modals.indexOf(item as any);
+    if (modalIdx !== -1) {
+      this.modals.splice(modalIdx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  unregisterAll(): void {
+    this.buttons = [];
+    this.selectMenus = [];
+    this.modals = [];
+  }
+
   registerMany(items: (ButtonDefinition | SelectMenuDefinition | ModalDefinition)[]): this {
     for (const item of items) {
       if ('run' in item && 'customId' in item) {
@@ -95,7 +120,11 @@ export class ComponentManager {
           await def.run(ctx);
         } catch (error) {
           this.client.logger.error(`Error in button handler "${interaction.customId}":`, error);
-          if (!interaction.replied && !interaction.deferred) {
+          const handled = await this.client.handleError(error, 'button', {
+            name: interaction.customId,
+            ctx,
+          });
+          if (!handled && !interaction.replied && !interaction.deferred) {
             await ctx.replyError('Error', 'An error occurred while handling this button.');
           }
         }
@@ -113,7 +142,11 @@ export class ComponentManager {
           await def.run(ctx);
         } catch (error) {
           this.client.logger.error(`Error in select menu "${interaction.customId}":`, error);
-          if (!interaction.replied && !interaction.deferred) {
+          const handled = await this.client.handleError(error, 'selectMenu', {
+            name: interaction.customId,
+            ctx,
+          });
+          if (!handled && !interaction.replied && !interaction.deferred) {
             await ctx.replyError('Error', 'An error occurred while handling this selection.');
           }
         }
@@ -131,7 +164,11 @@ export class ComponentManager {
           await def.run(ctx);
         } catch (error) {
           this.client.logger.error(`Error in modal handler "${interaction.customId}":`, error);
-          if (!interaction.replied && !interaction.deferred) {
+          const handled = await this.client.handleError(error, 'modal', {
+            name: interaction.customId,
+            ctx,
+          });
+          if (!handled && !interaction.replied && !interaction.deferred) {
             await ctx.replyError('Error', 'An error occurred while handling this modal.');
           }
         }

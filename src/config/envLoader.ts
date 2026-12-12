@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import type { AppConfig, DeepPartial } from './types.js';
-import type { DatabaseConfig } from '../database/types.js';
+import type { DatabaseSetupConfig } from '../database/types.js';
 import type { MusicNodeOptions } from '../music/types.js';
 
 // Auto-load .env file if present
@@ -25,7 +25,30 @@ function parseStringArray(val: string | undefined): string[] {
     .filter(Boolean);
 }
 
-export function loadDatabaseConfigFromEnv(): DatabaseConfig {
+export function loadDatabaseConfigFromEnv(): DatabaseSetupConfig {
+  if (process.env.DB_CONNECTIONS_JSON) {
+    try {
+      const connections = JSON.parse(process.env.DB_CONNECTIONS_JSON);
+      if (connections && typeof connections === 'object' && !Array.isArray(connections)) {
+        let routing: any;
+        if (process.env.DB_ROUTING_JSON) {
+          try {
+            routing = JSON.parse(process.env.DB_ROUTING_JSON);
+          } catch {
+            console.warn('[Config] Failed to parse DB_ROUTING_JSON environment variable.');
+          }
+        }
+        return {
+          connections,
+          default: process.env.DB_DEFAULT_CONNECTION || undefined,
+          routing,
+        };
+      }
+    } catch {
+      console.warn('[Config] Failed to parse DB_CONNECTIONS_JSON environment variable.');
+    }
+  }
+
   const driver = (process.env.DB_DRIVER ?? 'sqlite').toLowerCase();
 
   switch (driver) {

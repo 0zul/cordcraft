@@ -1,4 +1,5 @@
 import {
+  ApplicationCommandType,
   Collection,
   REST,
   Routes,
@@ -6,12 +7,71 @@ import {
   type AutocompleteInteraction,
   type ApplicationCommandDataResolvable,
   type ApplicationCommandOptionData,
+  type ContextMenuCommandInteraction,
+  type Message,
 } from 'discord.js';
 import type { BotClient } from '../core/BotClient.js';
-import { AutocompleteContext, CommandContext } from '../core/Context.js';
-import type { SlashCommandDefinition } from './types.js';
+import {
+  AutocompleteContext,
+  CommandContext,
+  MessageCommandContext,
+  PrefixCommandContext,
+  UserCommandContext,
+} from '../core/Context.js';
+import type {
+  AnyCommandDefinition,
+  MessageCommandDefinition,
+  PrefixCommandDefinition,
+  SlashCommandDefinition,
+  UserCommandDefinition,
+} from './types.js';
+
+export function parsePrefixArgs(input: string): string[] {
+  const args: string[] = [];
+  const regex = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^'\\]*(?:\\.[^'\\]*)*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(input)) !== null) {
+    const token = match[1] ?? match[2] ?? match[3] ?? '';
+    args.push(token.replace(/\\(["'])/g, '$1'));
+  }
+  return args;
+}
 
 export type DuplicatePolicy = 'warn' | 'ignore' | 'replace' | 'throw';
+
+export type CatalogCommandKind = 'slash' | 'prefix' | 'user' | 'message';
+
+export interface CatalogCommandEntry {
+  name: string;
+  kind: CatalogCommandKind;
+  description: string;
+  category: string;
+  aliases?: string[];
+  usage?: string;
+  cooldown?: number;
+  guildOnly?: boolean;
+  ownerOnly?: boolean;
+  options?: { name: string; description: string; required?: boolean }[];
+  subcommands?: { name: string; description: string }[];
+  groups?: { name: string; description: string; subcommands: { name: string; description: string }[] }[];
+}
+
+export interface CommandCatalogOptions {
+  /** Include owner-only commands in the catalog (defaults to false) */
+  includeOwnerOnly?: boolean;
+  /** Optional category filter (case-insensitive) */
+  category?: string;
+  /** Optional command kind filter */
+  kinds?: CatalogCommandKind[];
+  /** Fallback category name for uncategorized commands (defaults to 'General') */
+  defaultCategory?: string;
+}
+
+export interface CommandCatalog {
+  total: number;
+  categories: Record<string, CatalogCommandEntry[]>;
+  all: CatalogCommandEntry[];
+}
 
 export interface RegisterOptions {
   /** How to handle registering a command with a name that is already registered. Default: 'warn' */
@@ -81,19 +141,33 @@ function areOptionsEqual(
   return true;
 }
 
-function isCommandEqual(local: SlashCommandDefinition, remote: any): boolean {
+function isCommandEqual(local: AnyCommandDefinition, remote: any): boolean {
+  const localType = local.type ?? ApplicationCommandType.ChatInput;
+  const remoteType = remote.type ?? ApplicationCommandType.ChatInput;
+
+  if (localType !== remoteType) return false;
   if (local.name !== remote.name) return false;
-  if (local.description !== remote.description) return false;
 
   const localDmPermission = !local.guildOnly;
   const remoteDmPermission = remote.dm_permission ?? true;
   if (localDmPermission !== remoteDmPermission) return false;
 
-  return areOptionsEqual(local.options, remote.options);
+  if (localType === ApplicationCommandType.ChatInput) {
+    const slash = local as SlashCommandDefinition;
+    if (slash.description !== remote.description) return false;
+    return areOptionsEqual(slash.options, remote.options);
+  }
+
+  // Context menu commands (User / Message) do not have description or options
+  return true;
 }
 
 export class CommandManager {
   private commands = new Collection<string, SlashCommandDefinition>();
+  private userCommands = new Collection<string, UserCommandDefinition>();
+  private messageCommands = new Collection<string, MessageCommandDefinition>();
+  private prefixCommands = new Collection<string, PrefixCommandDefinition>();
+  private prefixAliases = new Map<string, string>();
   private cooldowns = new Collection<string, Collection<string, number>>();
   private defaultDuplicatePolicy: DuplicatePolicy = 'warn';
 
@@ -108,10 +182,23 @@ export class CommandManager {
   }
 
   /**
-   * Register a single slash command.
-   * Prevents accidental duplicate registration according to the configured duplicatePolicy.
+   * Register any command (Slash Command, User Context Menu, or Message Context Menu).
    */
-  register(command: SlashCommandDefinition, options?: RegisterOptions): this {
+  register(command: AnyCommandDefinition, options?: RegisterOptions): this {
+    if (command.type === 'prefix') {
+      return this.registerPrefixCommand(command, options);
+    }
+
+    const type = command.type ?? ApplicationCommandType.ChatInput;
+
+    if (type === ApplicationCommandType.User) {
+      return this.registerUserCommand(command as UserCommandDefinition, options);
+    }
+
+    if (type === ApplicationCommandType.Message) {
+      return this.registerMessageCommand(command as MessageCommandDefinition, options);
+    }
+
     const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
 
     if (this.commands.has(command.name)) {
@@ -133,42 +220,306 @@ export class CommandManager {
       }
     }
 
-    this.commands.set(command.name, command);
+    this.commands.set(command.name, command as SlashCommandDefinition);
     return this;
   }
 
   /**
-   * Register multiple slash commands.
+   * Register a User Context Menu command.
    */
-  registerMany(commands: SlashCommandDefinition[], options?: RegisterOptions): this {
+  registerUserCommand(command: UserCommandDefinition, options?: RegisterOptions): this {
+    const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
+
+    if (this.userCommands.has(command.name)) {
+      switch (policy) {
+        case 'ignore':
+          return this;
+        case 'warn':
+          this.client.logger.warn(
+            `Duplicate User command "${command.name}" detected. Keeping original registration.`,
+          );
+          return this;
+        case 'throw':
+          throw new Error(`Duplicate User command registered: "${command.name}".`);
+        case 'replace':
+          this.client.logger.debug(`Replacing User command "${command.name}"`);
+          break;
+      }
+    }
+
+    this.userCommands.set(command.name, command);
+    return this;
+  }
+
+  /**
+   * Register a Message Context Menu command.
+   */
+  registerMessageCommand(command: MessageCommandDefinition, options?: RegisterOptions): this {
+    const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
+
+    if (this.messageCommands.has(command.name)) {
+      switch (policy) {
+        case 'ignore':
+          return this;
+        case 'warn':
+          this.client.logger.warn(
+            `Duplicate Message command "${command.name}" detected. Keeping original registration.`,
+          );
+          return this;
+        case 'throw':
+          throw new Error(`Duplicate Message command registered: "${command.name}".`);
+        case 'replace':
+          this.client.logger.debug(`Replacing Message command "${command.name}"`);
+          break;
+      }
+    }
+
+    this.messageCommands.set(command.name, command);
+    return this;
+  }
+
+  /**
+   * Register multiple commands (Slash, User, or Message).
+   */
+  registerMany(commands: AnyCommandDefinition[], options?: RegisterOptions): this {
     for (const cmd of commands) {
       this.register(cmd, options);
     }
     return this;
   }
 
+  /**
+   * Register a prefix-based (message) command with optional aliases.
+   */
+  registerPrefixCommand(command: PrefixCommandDefinition, options?: RegisterOptions): this {
+    const name = command.name.toLowerCase();
+    const policy = options?.duplicatePolicy ?? this.defaultDuplicatePolicy;
+
+    if (this.prefixCommands.has(name)) {
+      switch (policy) {
+        case 'ignore':
+          return this;
+        case 'warn':
+          this.client.logger.warn(
+            `Duplicate prefix command "${name}" detected. Keeping original registration.`,
+          );
+          return this;
+        case 'throw':
+          throw new Error(`Duplicate prefix command registered: "${name}".`);
+        case 'replace':
+          this.unregister(name, 'prefix');
+          break;
+      }
+    }
+
+    const normalized: PrefixCommandDefinition = {
+      ...command,
+      type: 'prefix',
+      name,
+      aliases: command.aliases?.map((a) => a.toLowerCase()),
+    };
+
+    this.prefixCommands.set(name, normalized);
+    for (const alias of normalized.aliases ?? []) {
+      this.prefixAliases.set(alias, name);
+    }
+    return this;
+  }
+
+  /**
+   * Unregister a command by name and optional type.
+   */
+  unregister(
+    name: string,
+    type: ApplicationCommandType | 'prefix' = ApplicationCommandType.ChatInput,
+  ): boolean {
+    if (type === 'prefix') {
+      const lower = name.toLowerCase();
+      const existing = this.prefixCommands.get(lower);
+      if (!existing) return false;
+      for (const alias of existing.aliases ?? []) {
+        if (this.prefixAliases.get(alias) === lower) {
+          this.prefixAliases.delete(alias);
+        }
+      }
+      return this.prefixCommands.delete(lower);
+    } else if (type === ApplicationCommandType.User) {
+      return this.userCommands.delete(name);
+    } else if (type === ApplicationCommandType.Message) {
+      return this.messageCommands.delete(name);
+    } else {
+      return this.commands.delete(name);
+    }
+  }
+
+  getPrefixCommand(nameOrAlias: string): PrefixCommandDefinition | undefined {
+    const lower = nameOrAlias.toLowerCase();
+    const canonical = this.prefixAliases.get(lower) ?? lower;
+    return this.prefixCommands.get(canonical);
+  }
+
+  getPrefixCommands(): Collection<string, PrefixCommandDefinition> {
+    return this.prefixCommands;
+  }
+
+  /**
+   * Build a structured, category-grouped catalog of all registered slash, prefix,
+   * user context, and message context commands — ideal for `/help` menus and dashboards.
+   */
+  getCatalog(options: CommandCatalogOptions = {}): CommandCatalog {
+    const includeOwnerOnly = options.includeOwnerOnly ?? false;
+    const defaultCategory = options.defaultCategory ?? 'General';
+    const allowedKinds = options.kinds ? new Set(options.kinds) : null;
+    const categoryFilter = options.category?.toLowerCase();
+
+    const entries: CatalogCommandEntry[] = [];
+
+    const pushIfMatches = (entry: CatalogCommandEntry) => {
+      if (!includeOwnerOnly && entry.ownerOnly) return;
+      if (allowedKinds && !allowedKinds.has(entry.kind)) return;
+      if (categoryFilter && entry.category.toLowerCase() !== categoryFilter) return;
+      entries.push(entry);
+    };
+
+    for (const cmd of this.commands.values()) {
+      const subcommands = cmd.subcommands
+        ? Object.entries(cmd.subcommands).map(([name, s]) => ({
+            name,
+            description: s.description,
+          }))
+        : undefined;
+      const groups = cmd.groups
+        ? Object.entries(cmd.groups).map(([name, g]) => ({
+            name,
+            description: g.description,
+            subcommands: Object.entries(g.subcommands).map(([sn, s]) => ({
+              name: sn,
+              description: s.description,
+            })),
+          }))
+        : undefined;
+      const simpleOptions = cmd.options
+        ?.filter((o: any) => o.type !== 1 && o.type !== 2)
+        .map((o: any) => ({
+          name: o.name,
+          description: o.description,
+          required: Boolean(o.required),
+        }));
+
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'slash',
+        description: cmd.description,
+        category: cmd.category ?? defaultCategory,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+        options: simpleOptions && simpleOptions.length > 0 ? simpleOptions : undefined,
+        subcommands,
+        groups,
+      });
+    }
+
+    for (const cmd of this.prefixCommands.values()) {
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'prefix',
+        description: cmd.description ?? '',
+        category: cmd.category ?? defaultCategory,
+        aliases: cmd.aliases,
+        usage: cmd.usage,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+      });
+    }
+
+    for (const cmd of this.userCommands.values()) {
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'user',
+        description: 'User Context Menu Command',
+        category: cmd.category ?? defaultCategory,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+      });
+    }
+
+    for (const cmd of this.messageCommands.values()) {
+      pushIfMatches({
+        name: cmd.name,
+        kind: 'message',
+        description: 'Message Context Menu Command',
+        category: cmd.category ?? defaultCategory,
+        cooldown: cmd.cooldown,
+        guildOnly: cmd.guildOnly,
+        ownerOnly: cmd.ownerOnly,
+      });
+    }
+
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    const categories: Record<string, CatalogCommandEntry[]> = {};
+    for (const entry of entries) {
+      if (!categories[entry.category]) {
+        categories[entry.category] = [];
+      }
+      categories[entry.category]!.push(entry);
+    }
+
+    return {
+      total: entries.length,
+      categories,
+      all: entries,
+    };
+  }
+
   get(name: string): SlashCommandDefinition | undefined {
     return this.commands.get(name);
+  }
+
+  getUserCommand(name: string): UserCommandDefinition | undefined {
+    return this.userCommands.get(name);
+  }
+
+  getMessageCommand(name: string): MessageCommandDefinition | undefined {
+    return this.messageCommands.get(name);
   }
 
   getAll(): SlashCommandDefinition[] {
     return Array.from(this.commands.values());
   }
 
+  getAllUserCommands(): UserCommandDefinition[] {
+    return Array.from(this.userCommands.values());
+  }
+
+  getAllMessageCommands(): MessageCommandDefinition[] {
+    return Array.from(this.messageCommands.values());
+  }
+
+  getAllDefinitions(): AnyCommandDefinition[] {
+    return [
+      ...Array.from(this.commands.values()),
+      ...Array.from(this.userCommands.values()),
+      ...Array.from(this.messageCommands.values()),
+    ];
+  }
+
   has(name: string): boolean {
-    return this.commands.has(name);
+    return this.commands.has(name) || this.userCommands.has(name) || this.messageCommands.has(name);
   }
 
   /**
-   * Intelligently deploys registered slash commands to Discord REST API.
-   * 
+   * Intelligently deploys registered slash and context menu commands to Discord REST API.
    * Compares local commands with already deployed remote commands. If no changes are detected,
    * it skips the deployment to prevent duplicate registrations and Discord API rate limits!
    */
   async deploy(guildId?: string, options: DeployOptions = {}): Promise<DeployResult> {
     const token = this.client.token;
     if (!token) {
-      throw new Error('Bot token is required to deploy slash commands.');
+      throw new Error('Bot token is required to deploy commands.');
     }
 
     const rest = new REST({ version: '10' }).setToken(token);
@@ -189,15 +540,21 @@ export class CommandManager {
       );
     }
 
-    const localCommands = this.getAll();
-    const remoteByName = new Map(remoteCommands.map((c) => [c.name, c]));
+    const localCommands = this.getAllDefinitions();
+    // Unique key: `${type ?? 1}:${name}`
+    const remoteByKey = new Map(
+      remoteCommands.map((c) => [`${c.type ?? ApplicationCommandType.ChatInput}:${c.name}`, c]),
+    );
 
     let newCount = 0;
     let updatedCount = 0;
     let hasChanges = false;
 
     for (const local of localCommands) {
-      const remote = remoteByName.get(local.name);
+      const type = local.type ?? ApplicationCommandType.ChatInput;
+      const key = `${type}:${local.name}`;
+      const remote = remoteByKey.get(key);
+
       if (!remote) {
         newCount++;
         hasChanges = true;
@@ -207,10 +564,13 @@ export class CommandManager {
       }
     }
 
-    const localNames = new Set(localCommands.map((c) => c.name));
+    const localKeys = new Set(
+      localCommands.map((c) => `${c.type ?? ApplicationCommandType.ChatInput}:${c.name}`),
+    );
     let deletedCount = 0;
     for (const remote of remoteCommands) {
-      if (!localNames.has(remote.name)) {
+      const key = `${remote.type ?? ApplicationCommandType.ChatInput}:${remote.name}`;
+      if (!localKeys.has(key)) {
         deletedCount++;
         hasChanges = true;
       }
@@ -234,17 +594,30 @@ export class CommandManager {
       `[Commands] Syncing ${localCommands.length} commands to Discord (${scope}) [${newCount} new, ${updatedCount} updated, ${deletedCount} removed]...`,
     );
 
-    const body: ApplicationCommandDataResolvable[] = localCommands.map((cmd) => ({
-      name: cmd.name,
-      description: cmd.description,
-      options: cmd.options,
-      dmPermission: !cmd.guildOnly,
-    }));
+    const body: ApplicationCommandDataResolvable[] = localCommands.map((cmd) => {
+      const type = cmd.type ?? ApplicationCommandType.ChatInput;
+      if (type === ApplicationCommandType.User || type === ApplicationCommandType.Message) {
+        return {
+          type,
+          name: cmd.name,
+          dmPermission: !cmd.guildOnly,
+        };
+      }
+
+      const slash = cmd as SlashCommandDefinition;
+      return {
+        type: ApplicationCommandType.ChatInput,
+        name: slash.name,
+        description: slash.description,
+        options: slash.options,
+        dmPermission: !slash.guildOnly,
+      };
+    });
 
     await rest.put(route, { body });
 
     this.client.logger.info(
-      `[Commands] Successfully synchronized ${localCommands.length} slash commands with Discord!`,
+      `[Commands] Successfully synchronized ${localCommands.length} commands with Discord!`,
     );
 
     return {
@@ -259,7 +632,6 @@ export class CommandManager {
 
   /**
    * Deletes all commands deployed to a specific guild or globally.
-   * Useful when clearing duplicate commands from testing guilds.
    */
   async clear(guildId?: string): Promise<void> {
     const token = this.client.token;
@@ -273,12 +645,35 @@ export class CommandManager {
       : Routes.applicationCommands(clientId);
 
     await rest.put(route, { body: [] });
-    this.client.logger.info(`[Commands] Cleared all slash commands for ${guildId ? `guild ${guildId}` : 'global'}.`);
+    this.client.logger.info(`[Commands] Cleared all commands for ${guildId ? `guild ${guildId}` : 'global'}.`);
   }
 
   private async fetchClientId(rest: REST): Promise<string> {
     const current = (await rest.get(Routes.oauth2CurrentApplication())) as { id: string };
     return current.id;
+  }
+
+  private checkCooldown(commandName: string, userId: string, cooldownSec?: number): number | null {
+    if (!cooldownSec || cooldownSec <= 0) return null;
+
+    if (!this.cooldowns.has(commandName)) {
+      this.cooldowns.set(commandName, new Collection());
+    }
+
+    const now = Date.now();
+    const timestamps = this.cooldowns.get(commandName)!;
+    const cooldownAmount = cooldownSec * 1000;
+
+    if (timestamps.has(userId)) {
+      const expirationTime = timestamps.get(userId)! + cooldownAmount;
+      if (now < expirationTime) {
+        return (expirationTime - now) / 1000;
+      }
+    }
+
+    timestamps.set(userId, now);
+    setTimeout(() => timestamps.delete(userId), cooldownAmount);
+    return null;
   }
 
   async handleInteraction(interaction: ChatInputCommandInteraction): Promise<void> {
@@ -327,42 +722,163 @@ export class CommandManager {
     }
 
     // 5. Cooldown check
-    if (command.cooldown && command.cooldown > 0) {
-      if (!this.cooldowns.has(command.name)) {
-        this.cooldowns.set(command.name, new Collection());
+    const remainingCooldown = this.checkCooldown(command.name, interaction.user.id, command.cooldown);
+    if (remainingCooldown !== null) {
+      await ctx.replyWarning(
+        'Cooldown Active',
+        `Please wait **${remainingCooldown.toFixed(1)}s** before using \`/${command.name}\` again.`,
+        true,
+      );
+      return;
+    }
+
+    // 6. Precondition guards & middleware pipeline (global middlewares + command-level guards)
+    const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+    if (!guardResult.allowed) {
+      if (guardResult.error) {
+        this.client.logger.error(`Error in guard execution for "/${command.name}":`, guardResult.error);
+        if (!interaction.replied && !interaction.deferred) {
+          await ctx.replyError('Execution Error', 'An error occurred during security/guard verification.');
+        }
+      }
+      return;
+    }
+
+    // Execute command with error catching
+    const startTime = Date.now();
+    try {
+      if (command.run) {
+        await command.run(ctx);
+      }
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'success' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
+    } catch (error) {
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'error' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
+      this.client.logger.error(`Error executing command "/${command.name}":`, error);
+      const handled = await this.client.handleError(error, 'slash', {
+        name: command.name,
+        ctx,
+      });
+      if (!handled) {
+        const errorMessage = 'An unexpected error occurred while running this command.';
+        if (interaction.deferred || interaction.replied) {
+          await ctx.replyError('Execution Error', errorMessage);
+        } else {
+          await ctx.replyError('Execution Error', errorMessage, true);
+        }
+      }
+    }
+  }
+
+  async handleContextMenu(interaction: ContextMenuCommandInteraction): Promise<void> {
+    if (interaction.isUserContextMenuCommand()) {
+      const command = this.userCommands.get(interaction.commandName);
+      if (!command) return;
+
+      const ctx = new UserCommandContext(this.client, interaction);
+
+      if (command.guildOnly && !interaction.inGuild()) {
+        await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+        return;
       }
 
-      const now = Date.now();
-      const timestamps = this.cooldowns.get(command.name)!;
-      const cooldownAmount = command.cooldown * 1000;
+      if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
+        await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
+        return;
+      }
 
-      if (timestamps.has(interaction.user.id)) {
-        const expirationTime = timestamps.get(interaction.user.id)! + cooldownAmount;
-        if (now < expirationTime) {
-          const timeLeft = ((expirationTime - now) / 1000).toFixed(1);
-          await ctx.replyWarning(
-            'Cooldown Active',
-            `Please wait **${timeLeft}s** before using \`/${command.name}\` again.`,
-            true,
+      if (command.userPermissions && command.userPermissions.length > 0 && interaction.inCachedGuild()) {
+        const missing = interaction.memberPermissions.missing(command.userPermissions);
+        if (missing.length > 0) {
+          await ctx.replyError(
+            'Missing Permissions',
+            `You require: \`${missing.join(', ')}\``,
           );
           return;
         }
       }
 
-      timestamps.set(interaction.user.id, now);
-      setTimeout(() => timestamps.delete(interaction.user.id), cooldownAmount);
-    }
+      const remainingCooldown = this.checkCooldown(`user:${command.name}`, interaction.user.id, command.cooldown);
+      if (remainingCooldown !== null) {
+        await ctx.replyWarning(
+          'Cooldown Active',
+          `Please wait **${remainingCooldown.toFixed(1)}s** before using this again.`,
+          true,
+        );
+        return;
+      }
 
-    // Execute command with error catching
-    try {
-      await command.run(ctx);
-    } catch (error) {
-      this.client.logger.error(`Error executing command "/${command.name}":`, error);
-      const errorMessage = 'An unexpected error occurred while running this command.';
-      if (interaction.deferred || interaction.replied) {
-        await ctx.replyError('Execution Error', errorMessage);
-      } else {
-        await ctx.replyError('Execution Error', errorMessage, true);
+      const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+      if (!guardResult.allowed) {
+        if (guardResult.error) {
+          this.client.logger.error(`Error in guard for User command "${command.name}":`, guardResult.error);
+        }
+        return;
+      }
+
+      try {
+        await command.run(ctx);
+      } catch (error) {
+        this.client.logger.error(`Error in User command "${command.name}":`, error);
+        if (!interaction.replied && !interaction.deferred) {
+          await ctx.replyError('Execution Error', 'An error occurred while executing this context menu command.');
+        }
+      }
+    } else if (interaction.isMessageContextMenuCommand()) {
+      const command = this.messageCommands.get(interaction.commandName);
+      if (!command) return;
+
+      const ctx = new MessageCommandContext(this.client, interaction);
+
+      if (command.guildOnly && !interaction.inGuild()) {
+        await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+        return;
+      }
+
+      if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
+        await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
+        return;
+      }
+
+      if (command.userPermissions && command.userPermissions.length > 0 && interaction.inCachedGuild()) {
+        const missing = interaction.memberPermissions.missing(command.userPermissions);
+        if (missing.length > 0) {
+          await ctx.replyError(
+            'Missing Permissions',
+            `You require: \`${missing.join(', ')}\``,
+          );
+          return;
+        }
+      }
+
+      const remainingCooldown = this.checkCooldown(`message:${command.name}`, interaction.user.id, command.cooldown);
+      if (remainingCooldown !== null) {
+        await ctx.replyWarning(
+          'Cooldown Active',
+          `Please wait **${remainingCooldown.toFixed(1)}s** before using this again.`,
+          true,
+        );
+        return;
+      }
+
+      const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+      if (!guardResult.allowed) {
+        if (guardResult.error) {
+          this.client.logger.error(`Error in guard for Message command "${command.name}":`, guardResult.error);
+        }
+        return;
+      }
+
+      try {
+        await command.run(ctx);
+      } catch (error) {
+        this.client.logger.error(`Error in Message command "${command.name}":`, error);
+        if (!interaction.replied && !interaction.deferred) {
+          await ctx.replyError('Execution Error', 'An error occurred while executing this context menu command.');
+        }
       }
     }
   }
@@ -376,6 +892,131 @@ export class CommandManager {
       await command.autocomplete(ctx);
     } catch (error) {
       this.client.logger.error(`Autocomplete error for "/${command.name}":`, error);
+    }
+  }
+
+  /**
+   * Dispatch a Discord `messageCreate` event to matching prefix commands.
+   */
+  async handleMessage(message: Message): Promise<void> {
+    if (this.prefixCommands.size === 0) return;
+    if (!message || message.author?.bot) return;
+    const content = message.content?.trim();
+    if (!content) return;
+
+    const prefixes = await this.client.resolvePrefixes(message);
+    if (prefixes.length === 0) return;
+
+    // Sort longest prefix first so e.g. '!!' matches before '!'
+    const matchedPrefix = [...prefixes]
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+      .find((p) => content.startsWith(p));
+
+    if (!matchedPrefix) return;
+
+    const afterPrefix = content.slice(matchedPrefix.length).trim();
+    if (!afterPrefix) return;
+
+    const firstSpace = afterPrefix.search(/\s/);
+    const invokedName = (firstSpace === -1 ? afterPrefix : afterPrefix.slice(0, firstSpace)).toLowerCase();
+    const rawArgs = firstSpace === -1 ? '' : afterPrefix.slice(firstSpace).trim();
+
+    const command = this.getPrefixCommand(invokedName);
+    if (!command) return;
+
+    const args = rawArgs.length > 0 ? parsePrefixArgs(rawArgs) : [];
+    const ctx = new PrefixCommandContext(
+      this.client,
+      message,
+      args,
+      rawArgs,
+      matchedPrefix,
+      invokedName,
+    );
+
+    // 1. Guild-only check
+    if (command.guildOnly && !message.guild) {
+      await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+      return;
+    }
+
+    // 2. Owner-only check
+    if (command.ownerOnly && !this.client.isOwner(message.author.id)) {
+      await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
+      return;
+    }
+
+    // 3. User permissions check
+    if (command.userPermissions && command.userPermissions.length > 0 && message.member) {
+      const missing = message.member.permissions?.missing?.(command.userPermissions) ?? [];
+      if (missing.length > 0) {
+        await ctx.replyError(
+          'Missing Permissions',
+          `You require the following permission(s): \`${missing.join(', ')}\``,
+        );
+        return;
+      }
+    }
+
+    // 4. Bot permissions check
+    if (command.botPermissions && command.botPermissions.length > 0 && message.guild?.members?.me) {
+      const missing = message.guild.members.me.permissions?.missing?.(command.botPermissions) ?? [];
+      if (missing.length > 0) {
+        await ctx.replyError(
+          'Bot Missing Permissions',
+          `I need the following permission(s) to execute this: \`${missing.join(', ')}\``,
+        );
+        return;
+      }
+    }
+
+    // 5. Guards & middleware pipeline
+    const guardResult = await this.client.guards.execute(ctx, command.guards ?? []);
+    if (!guardResult.allowed) {
+      if (guardResult.error) {
+        this.client.logger.error(
+          `Error in guard execution for "${matchedPrefix}${command.name}":`,
+          guardResult.error,
+        );
+        await ctx.replyError('Execution Error', 'An error occurred during security/guard verification.');
+      }
+      return;
+    }
+
+    // 6. Cooldown check (recorded only after guards allow execution)
+    const remainingCooldown = this.checkCooldown(
+      `prefix:${command.name}`,
+      message.author.id,
+      command.cooldown,
+    );
+    if (remainingCooldown !== null) {
+      await ctx.replyWarning(
+        'Cooldown Active',
+        `Please wait **${remainingCooldown.toFixed(1)}s** before using \`${matchedPrefix}${command.name}\` again.`,
+      );
+      return;
+    }
+
+    // 7. Execute command with metrics & error handling
+    const startTime = Date.now();
+    try {
+      await command.run(ctx);
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'success' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
+    } catch (error) {
+      const durationSeconds = (Date.now() - startTime) / 1000;
+      this.client.metrics?.commandsTotal.inc({ command: command.name, status: 'error' });
+      this.client.metrics?.commandDurationSeconds.observe({ command: command.name }, durationSeconds);
+      this.client.logger.error(`Error executing prefix command "${matchedPrefix}${command.name}":`, error);
+      const handled = await this.client.handleError(error, 'prefix', {
+        name: command.name,
+        ctx,
+      });
+      if (!handled) {
+        await ctx.replyError('Execution Error', 'An unexpected error occurred while running this command.');
+      }
     }
   }
 }

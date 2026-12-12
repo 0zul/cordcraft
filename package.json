@@ -1,13 +1,20 @@
 {
   "name": "cordcraft",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "An extensive, developer-friendly, fully-typed Discord Bot Framework with multi-database support (MongoDB, PostgreSQL, MySQL, SQLite) out of the box.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "cordcraft": "./dist/cli/index.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
     }
   },
   "files": [
@@ -20,7 +27,7 @@
     "typecheck": "tsc --noEmit",
     "watch": "tsc -p tsconfig.build.json -w",
     "test": "tsx --test src/tests/**/*.test.ts",
-    "test:src": "tsx --test src/tests/**/*.test.ts",
+    "test:bun": "bun test src/tests scripts",
     "prepublishOnly": "npm run build",
     "release:changelog": "bun run scripts/release-changelog.ts",
     "dev:example": "tsx examples/basic-bot/index.ts"
@@ -35,7 +42,8 @@
     "mongodb",
     "postgres",
     "mysql",
-    "sqlite"
+    "sqlite",
+    "redis"
   ],
   "author": "0zul",
   "license": "MIT",
@@ -48,6 +56,7 @@
     "url": "https://github.com/0zul/cordcraft/issues"
   },
   "dependencies": {
+    "@clack/prompts": "^1.9.0",
     "dotenv": "^16.4.7",
     "pino": "^10.4.0",
     "pino-pretty": "^13.2.0",
@@ -56,12 +65,16 @@
   "peerDependencies": {
     "discord.js": "^14.18.0",
     "better-sqlite3": "^11.8.1",
+    "ioredis": "^5.4.0",
     "mongodb": "^6.13.0",
     "mysql2": "^3.12.0",
     "pg": "^8.13.3"
   },
   "peerDependenciesMeta": {
     "better-sqlite3": {
+      "optional": true
+    },
+    "ioredis": {
       "optional": true
     },
     "mongodb": {

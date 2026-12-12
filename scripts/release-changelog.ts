@@ -1,6 +1,6 @@
-import { execSync } from 'node:child_process';
-import { writeFileSync, existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { isAbsolute, relative, resolve } from 'node:path';
 
 interface CommitInfo {
   hash: string;
@@ -13,16 +13,45 @@ interface CommitInfo {
   description: string;
 }
 
-function runGit(cmd: string): string {
+const SAFE_GIT_REF_REGEX = /^[A-Za-z0-9][A-Za-z0-9._/~^-]*$/;
+
+function assertSafeGitRef(ref: string): string {
+  const trimmed = ref.trim();
+  if (!SAFE_GIT_REF_REGEX.test(trimmed) || trimmed.includes('..')) {
+    throw new Error(`Invalid git ref: "${ref}"`);
+  }
+  return trimmed;
+}
+
+/**
+ * Resolves an output file path and ensures it stays strictly within `baseDir`
+ * to prevent path traversal attacks.
+ */
+export function resolveSafeOutputPath(outputFile: string, baseDir: string = process.cwd()): string {
+  const resolvedBase = resolve(baseDir);
+  const resolvedTarget = resolve(resolvedBase, outputFile);
+  const rel = relative(resolvedBase, resolvedTarget);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error(
+      `Invalid output path "${outputFile}": output file must be within the current working directory.`,
+    );
+  }
+  return resolvedTarget;
+}
+
+function runGit(args: string[]): string {
   try {
-    return execSync(cmd, { encoding: 'utf-8', stdio: ['pipe', 'pipe', 'ignore'] }).trim();
+    return execFileSync('git', args, {
+      encoding: 'utf-8',
+      stdio: ['pipe', 'pipe', 'ignore'],
+    }).trim();
   } catch {
     return '';
   }
 }
 
 function getRepoInfo(): { owner: string; repo: string; url: string } {
-  const remoteUrl = runGit('git config --get remote.origin.url');
+  const remoteUrl = runGit(['config', '--get', 'remote.origin.url']);
   let owner = '0zul';
   let repo = 'cordcraft';
 
@@ -43,24 +72,27 @@ function getRepoInfo(): { owner: string; repo: string; url: string } {
 }
 
 function getPreviousTag(currentVersion?: string): string | null {
-  const rawTags = runGit('git tag --sort=-creatordate');
+  const rawTags = runGit(['tag', '--merged', 'HEAD', '--sort=-creatordate']);
   if (!rawTags) return null;
 
   const cleanVersion = currentVersion ? currentVersion.replace(/^v/, '') : null;
+  const headHash = runGit(['rev-parse', 'HEAD']);
   const tags = rawTags.split('\n').map((t) => t.trim()).filter(Boolean);
 
   for (const tag of tags) {
     const cleanTag = tag.replace(/^v/, '');
-    if (cleanTag !== cleanVersion) {
-      return tag;
-    }
+    if (cleanTag === cleanVersion) continue;
+    if (!SAFE_GIT_REF_REGEX.test(tag)) continue;
+    const tagHash = runGit(['rev-list', '-n', '1', tag]);
+    if (headHash && tagHash === headHash) continue;
+    return tag;
   }
 
   return null;
 }
 
 function getInitialCommit(): string {
-  const rootCommits = runGit('git rev-list --max-parents=0 HEAD');
+  const rootCommits = runGit(['rev-list', '--max-parents=0', 'HEAD']);
   return rootCommits.split('\n')[0] || '';
 }
 
@@ -91,9 +123,9 @@ function parseCommitMessage(line: string): CommitInfo | null {
 }
 
 function getCommits(fromRef: string | null, toRef = 'HEAD'): CommitInfo[] {
-  const range = fromRef ? `${fromRef}..${toRef}` : toRef;
-  const format = '%H|%h|%an|%as|%s';
-  const rawLog = runGit(`git log ${range} --format="${format}"`);
+  const safeTo = assertSafeGitRef(toRef);
+  const range = fromRef ? `${assertSafeGitRef(fromRef)}..${safeTo}` : safeTo;
+  const rawLog = runGit(['log', range, '--format=%H|%h|%an|%as|%s']);
 
   if (!rawLog) return [];
 
@@ -105,14 +137,27 @@ function getCommits(fromRef: string | null, toRef = 'HEAD'): CommitInfo[] {
     .filter((c): c is CommitInfo => c !== null);
 }
 
-export function generateChangelog(options: {
+export interface ChangelogOptions {
   version?: string;
   from?: string;
   to?: string;
   outputFile?: string;
-}): string {
+  prerelease?: boolean;
+}
+
+export function isPrerelease(version: string): boolean {
+  if (!version) return false;
+  // Matches standard SemVer pre-release versions (e.g. v1.0.0-alpha, 1.0.0-beta.1, 1.0.0-rc.0, 1.0.0-next.1)
+  return (
+    /^[vV]?[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$/.test(version) ||
+    /-(alpha|beta|rc|preview|canary|dev|next|pre)/i.test(version)
+  );
+}
+
+export function generateChangelog(options: ChangelogOptions = {}): string {
   const repo = getRepoInfo();
   const currentVersion = options.version ?? process.env.RELEASE_VERSION ?? 'v1.0.0';
+  const isPre = options.prerelease !== undefined ? options.prerelease : isPrerelease(currentVersion);
   const previousTag = options.from ?? getPreviousTag(currentVersion);
   const toRef = options.to ?? 'HEAD';
 
@@ -153,13 +198,21 @@ export function generateChangelog(options: {
   const formatItem = (c: CommitInfo): string => {
     const link = `[\`${c.shortHash}\`](${repo.url}/commit/${c.hash})`;
     const scopeStr = c.scope ? `**${c.scope}:** ` : '';
-    return `- ${link} - ${scopeStr}${c.description}`;
+    const authorStr = c.authorName ? ` *(by @${c.authorName})*` : '';
+    return `- ${link} - ${scopeStr}${c.description}${authorStr}`;
   };
 
   const sections: string[] = [];
 
-  sections.push(`# Release ${currentVersion}`);
+  const titlePrefix = isPre ? 'Pre-release' : 'Release';
+  sections.push(`# ${titlePrefix} ${currentVersion}`);
   sections.push(`*Generated on ${new Date().toISOString().split('T')[0]}*\n`);
+
+  if (isPre) {
+    sections.push(
+      `> [!WARNING]\n> **Pre-release Build**: This is an early preview/testing release (\`${currentVersion}\`). It may contain experimental features, breaking API changes, or unstable behavior. Not recommended for critical production workloads.\n`,
+    );
+  }
 
   if (added.length > 0) {
     sections.push(`## 🚀 Added`);
@@ -191,19 +244,6 @@ export function generateChangelog(options: {
     sections.push('');
   }
 
-  // All changes since previous tag/version
-  const lastVersionLabel = previousTag ?? 'the initial commit';
-  sections.push(`## 📜 All changes since ${lastVersionLabel}`);
-  sections.push(
-    commits
-      .map((c) => {
-        const link = `[\`${c.shortHash}\`](${repo.url}/commit/${c.hash})`;
-        return `- ${link} ${c.subject} *(by @${c.authorName})*`;
-      })
-      .join('\n'),
-  );
-  sections.push('');
-
   // Comparison URL
   if (previousTag) {
     sections.push(
@@ -218,8 +258,9 @@ export function generateChangelog(options: {
   const result = sections.join('\n');
 
   if (options.outputFile) {
-    writeFileSync(resolve(options.outputFile), result, 'utf-8');
-    console.log(`Release changelog written to: ${options.outputFile}`);
+    const safeOutputPath = resolveSafeOutputPath(options.outputFile);
+    writeFileSync(safeOutputPath, result, 'utf-8');
+    console.log(`Release changelog written to: ${safeOutputPath}`);
   }
 
   return result;
@@ -232,14 +273,17 @@ if (isCli) {
   let outputFile: string | undefined;
   let version = 'v1.0.0';
   let from: string | undefined;
+  let prerelease: boolean | undefined;
 
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--output' && args[i + 1]) outputFile = args[++i];
-    if (args[i] === '--version' && args[i + 1]) version = args[++i];
+    if (args[i] === '--version' && args[i + 1]) version = args[++i] ?? 'v1.0.0';
     if (args[i] === '--from' && args[i + 1]) from = args[++i];
+    if (args[i] === '--prerelease') prerelease = true;
+    if (args[i] === '--no-prerelease') prerelease = false;
   }
 
-  const changelog = generateChangelog({ version, outputFile, from });
+  const changelog = generateChangelog({ version, outputFile, from, prerelease });
   if (!outputFile) {
     console.log(changelog);
   }

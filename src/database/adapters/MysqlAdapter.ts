@@ -1,4 +1,4 @@
-import mysql from 'mysql2/promise';
+import type mysql from 'mysql2/promise';
 import { BaseAdapter } from './BaseAdapter.js';
 import { matchesFilter, sortItems } from '../filterUtils.js';
 import type {
@@ -323,9 +323,41 @@ export class MysqlKeyValueStore<V = unknown> implements KeyValueStore<V> {
   }
 }
 
+function createBunMysqlPool(bunSql: any): mysql.Pool {
+  const runQuery = async (sql: string, params?: any[]) => {
+    const res = params && params.length > 0 ? await bunSql.unsafe(sql, params) : await bunSql.unsafe(sql);
+    const trimmed = sql.trimStart().toUpperCase();
+    if (trimmed.startsWith('SELECT') || trimmed.startsWith('SHOW') || trimmed.startsWith('DESCRIBE')) {
+      return [Array.isArray(res) ? Array.from(res) : [], []];
+    }
+    const affectedRows =
+      typeof res?.affectedRows === 'number'
+        ? res.affectedRows
+        : typeof res?.count === 'number'
+          ? res.count
+          : 0;
+    return [{ affectedRows }, []];
+  };
+
+  return {
+    query: runQuery,
+    getConnection: async () => ({
+      query: runQuery,
+      ping: async () => {
+        await bunSql.unsafe('SELECT 1');
+      },
+      release: () => {},
+    }),
+    end: async () => {
+      await bunSql.close();
+    },
+  } as unknown as mysql.Pool;
+}
+
 export class MysqlAdapter extends BaseAdapter {
   readonly driver = 'mysql';
   private pool: mysql.Pool | null = null;
+  private rawClient: any = null;
   private readonly config: MysqlConfig;
 
   constructor(config: MysqlConfig) {
@@ -336,7 +368,38 @@ export class MysqlAdapter extends BaseAdapter {
   async connect(): Promise<void> {
     if (this.connected && this.pool) return;
 
-    this.pool = mysql.createPool({
+    const bunGlobal = (globalThis as any).Bun;
+    if (typeof bunGlobal?.SQL === 'function') {
+      const bunSql = new bunGlobal.SQL({
+        adapter: 'mysql',
+        hostname: this.config.host ?? 'localhost',
+        port: this.config.port ?? 3306,
+        username: this.config.user,
+        password: this.config.password,
+        database: this.config.database,
+        tls: this.config.ssl,
+        max: this.config.connectionLimit ?? 10,
+      });
+
+      await bunSql.unsafe('SELECT 1');
+      this.rawClient = bunSql;
+      this.pool = createBunMysqlPool(bunSql);
+      this.connected = true;
+      return;
+    }
+
+    const mysqlModuleName = 'mysql2/promise';
+    let mysqlMod: any;
+    try {
+      mysqlMod = await import(mysqlModuleName);
+    } catch (err) {
+      throw new Error(
+        `MySQL driver "mysql2" is not installed. Run "npm install mysql2" (or run on Bun to use native Bun.SQL): ${err}`,
+      );
+    }
+    const createPool = mysqlMod.default?.createPool ?? mysqlMod.createPool;
+
+    this.pool = createPool({
       host: this.config.host ?? 'localhost',
       port: this.config.port ?? 3306,
       user: this.config.user,
@@ -345,9 +408,10 @@ export class MysqlAdapter extends BaseAdapter {
       ssl: this.config.ssl as any,
       connectionLimit: this.config.connectionLimit ?? 10,
     });
+    this.rawClient = this.pool;
 
     // Test ping
-    const conn = await this.pool.getConnection();
+    const conn = await this.pool!.getConnection();
     await conn.ping();
     conn.release();
     this.connected = true;
@@ -357,6 +421,7 @@ export class MysqlAdapter extends BaseAdapter {
     if (!this.connected || !this.pool) return;
     await this.pool.end();
     this.pool = null;
+    this.rawClient = null;
     this.connected = false;
   }
 
@@ -378,6 +443,7 @@ export class MysqlAdapter extends BaseAdapter {
   }
 
   getRawClient<Client = mysql.Pool>(): Client {
-    return this.assertConnected() as unknown as Client;
+    this.assertConnected();
+    return this.rawClient as unknown as Client;
   }
 }

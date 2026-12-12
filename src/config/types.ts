@@ -1,5 +1,5 @@
 import type { GatewayIntentBits } from 'discord.js';
-import type { DatabaseConfig } from '../database/types.js';
+import type { DatabaseSetupConfig } from '../database/types.js';
 import type { DuplicatePolicy } from '../commands/CommandManager.js';
 import type { LogLevel } from '../utils/Logger.js';
 import type { MusicConfig } from '../music/types.js';
@@ -35,7 +35,7 @@ export interface CommandsSettings {
 
 export interface AppConfig {
   bot: BotConfig;
-  database: DatabaseConfig;
+  database: DatabaseSetupConfig;
   logger: LoggerSettings;
   commands: CommandsSettings;
   music?: MusicConfig;

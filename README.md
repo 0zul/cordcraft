@@ -7,7 +7,7 @@
 ## ✨ Features
 
 - 💎 **100% Fully Typed**: Built with strict TypeScript inference for commands, options, events, components, and database models.
-- 🗄️ **Multi-Database Support Out of the Box**: Switch between **MongoDB**, **PostgreSQL**, **MySQL**, and **SQLite** with zero code changes in your bot logic.
+- 🗄️ **Multi-Database Support & Workload Allocation Out of the Box**: Switch between **MongoDB**, **PostgreSQL**, **MySQL**, and **SQLite** with zero code changes — or connect multiple databases simultaneously (e.g., PostgreSQL as your primary DB and MongoDB for logs/analytics) with declarative repository & key-value store routing.
 - 🧠 **Ergonomic Data Layer**:
   - **Typed Repository Pattern**: `findById`, `findOne`, `find`, `create`, `update`, `updateById`, `upsert`, `delete`, `count`.
   - **Filter Operators**: `$gt`, `$gte`, `$lt`, `$lte`, `$eq`, `$ne`, `$in`, `$nin`, and `$like`.
@@ -16,9 +16,47 @@
 - ⚡ **Intuitive Command Authoring & Smart Deployment**:
   - `defineCommand(...)` with automatic option getters (`ctx.getString`, `ctx.getUser`, `ctx.getInteger`, etc.).
   - Built-in per-user cooldowns, user permissions, bot permissions, and owner-only guards.
+  - **Context Menu Commands**: Right-click User and Message context menu commands via `defineUserCommand` and `defineMessageCommand`.
+  - **Subcommand & Subcommand Groups**: Declarative routing or fluent `CommandBuilder` with automatic option generation and type-safe routing.
   - **No Duplicate Commands**:
     - **Local Deduplication**: Configurable duplicate policies (`'warn'`, `'ignore'`, `'replace'`, `'throw'`) so registering the same command twice is handled safely.
     - **Smart Remote Diffing**: Compares registered commands against Discord's live REST API. If nothing has changed, it **skips deployment entirely**, saving rate limits and preventing redundant registrations!
+- 📂 **Automatic File-System Module Loader & Hot-Reloading**:
+  - Recursively discovers and registers commands, events, context menus, and interactive components from directories.
+  - Built-in file watcher (`watch: true`) with smart debounce for instant hot-reloading in development without restarting the bot!
+- 🛡️ **Extensible Middleware & Precondition Pipeline (Guards)**:
+  - Global middlewares (`client.use(...)`) and command/subcommand guards (`guards: [InVoiceChannel, HasRoles(...), RateLimit(...)]`).
+  - Precondition guards, Koa/Express-style chained middlewares, custom failure responses, and error containment.
+- ⚡ **Optional Redis & In-Memory Caching Layer**:
+  - High-performance caching facade (`client.cache`) supporting in-memory TTL caching and optional enterprise **Redis** (`ioredis`).
+  - Cache-aside pattern (`client.cache.wrap(...)`), isolated namespaces (`getKeyValueStore`), and graceful fallback with zero required peer dependencies.
+- ⏰ **Background Task & Cron Scheduler**:
+  - Native background scheduler (`client.tasks`) supporting standard 5-field cron syntax (`'0 0 * * *'`), duration strings (`'15s'`, `'5m'`, `'2h'`), and delayed tasks.
+  - Full task control (`pause`, `resume`, `cancel`, `runNow`) with complete unhandled error isolation.
+- 🌐 **Built-in Internationalization (i18n)**:
+  - Direct interaction locale detection (`ctx.interaction.locale`), directory dictionary loaders, dot-notation keys, and parameter interpolation via `ctx.t(...)`.
+- 🩺 **Health Diagnostics & Embedded HTTP Probes**:
+  - Comprehensive health metrics (`client.health.check()`): Discord gateway latency, database round-trip ping, process memory (RSS/heap), and uptime.
+  - Built-in zero-dependency HTTP probe server (`node:http`) serving `/health`, `/live`, and `/ready` for Kubernetes and Docker deployments.
+- 📊 **Prometheus Metrics & Observability (`client.metrics`)**:
+  - Built-in metrics registry tracking command counts, duration histograms, gateway latency, and guild/user gauges.
+  - Zero-dependency Prometheus scrape endpoint served directly on `GET /metrics`.
+- 🔀 **Multi-Process Sharding & Cross-Process IPC (`client.sharding`)**:
+  - Cross-shard event broadcasting (`client.sharding.broadcast`) and cluster query evaluator (`broadcastEval`) across all worker shards.
+- 📬 **Discord Mass-Action Queue (`client.queue`)**:
+  - Rate-limit resilient bulk operations queue for mass role assignments, channel purges, and member sweeps with concurrency control and automatic exponential backoff.
+- 🎯 **High-Level Event Diffing & Audit Log Matcher (`client.diffEngine`)**:
+  - Synthesizes domain events like `memberRoleAdd`, `memberRoleRemove`, `memberNicknameChange`, `memberBoost`, `voiceChannelSwitch`.
+  - Race-condition tolerant `AuditLogMatcher` resolves which moderator performed a kick, ban, or channel deletion.
+- 🎨 **Fluent UI DSL & Inline Component Handlers**:
+  - Attach button and select menu click handlers inline directly inside commands with automatic TTL and use-limit cleanup.
+  - One-line confirmation & modal prompts (`ctx.confirm()`, `ctx.askModal()`), `SmartEmbed` conditional fields (`addFieldIf`), and `Markdown` text formatting utilities.
+- 🌐 **External Webhook Ingestion Receiver (`client.webhooks`)**:
+  - Plugs into `client.health.listen(port)` to receive Top.gg votes, GitHub & Stripe HMAC-SHA256 verified webhooks, or custom webhook routes.
+- 🧪 **Built-in Testing Harness (`cordcraft/testing`)**:
+  - `createTestClient()`, `createMockCommandContext()`, `createMockButtonContext()`, and `createMockModalContext()` for fast unit-testing of commands, guards, and components.
+- 🖥️ **Interactive CLI (`npx cordcraft`)**:
+  - `cordcraft init` project scaffolder, `cordcraft g` module generator, `cordcraft doctor` diagnostics, and `cordcraft deploy` command sync.
 - 🎨 **Beautiful Colored Logging with Pino**:
   - Powered by **Pino** and **`pino-pretty`** out of the box with vibrant colored levels, timestamps, tags, and structured JSON logs.
   - Custom tag namespaces and child loggers (`client.logger.child('Economy')`).
@@ -155,6 +193,38 @@ const client = new BotClient({
     dbName: 'discord_bot',
   },
 });
+```
+
+### 5. Simultaneous Multi-Database Allocation (e.g. PostgreSQL + MongoDB)
+Allocate different databases to specific tables, collections, or Key-Value namespaces:
+```typescript
+const client = new BotClient({
+  database: {
+    default: 'main',
+    connections: {
+      main: { driver: 'postgres', connectionString: process.env.DATABASE_URL },
+      analytics: { driver: 'mongodb', uri: process.env.MONGO_URI!, dbName: 'analytics' },
+    },
+    routing: {
+      repositories: {
+        audit_logs: 'analytics',
+        'metrics_*': 'analytics', // wildcard pattern matching
+      },
+      keyValueStores: {
+        guild_settings: 'main',
+        'temp_*': 'analytics',
+      },
+    },
+  },
+});
+
+// Routed automatically based on rules:
+const users = client.database.getRepository('users');           // -> PostgreSQL ('main')
+const logs = client.database.getRepository('audit_logs');       // -> MongoDB ('analytics')
+
+// Or target a specific connection explicitly:
+const mongo = client.database.use('analytics');
+const custom = client.database.getRepository('users', 'analytics');
 ```
 
 ---
@@ -302,6 +372,257 @@ export const GiveCoinsCommand = defineCommand({
   },
 });
 ```
+
+### Subcommands & Subcommand Groups
+CordCraft lets you declare subcommands and subcommand groups directly in `defineCommand`. Discord options are automatically compiled and executions are automatically routed to the matching subcommand handler!
+
+```typescript
+export const ConfigCommand = defineCommand({
+  name: 'config',
+  description: 'Manage guild configuration',
+  subcommands: {
+    view: {
+      description: 'View current server configuration',
+      run: async (ctx) => {
+        await ctx.reply('Here is your server configuration...');
+      },
+    },
+  },
+  groups: {
+    roles: {
+      description: 'Manage role settings',
+      subcommands: {
+        add: {
+          description: 'Add an autorole',
+          options: [
+            {
+              name: 'role',
+              description: 'The role to add',
+              type: ApplicationCommandOptionType.Role,
+              required: true,
+            },
+          ],
+          run: async (ctx) => {
+            const role = ctx.getRole('role', true);
+            await ctx.replySuccess('Role Added', `Autorole set to ${role.name}`);
+          },
+        },
+      },
+    },
+  },
+});
+```
+
+### Fluent CommandBuilder
+Prefer builder syntax? `CommandBuilder` provides a chainable, fluent interface for slash commands, options, and subcommands:
+
+```typescript
+import { CommandBuilder } from 'cordcraft';
+
+export const UtilityCommand = new CommandBuilder('tool', 'Utility tools')
+  .setCategory('Utility')
+  .setCooldown(3)
+  .addSubcommand('calc', 'Calculate a math expression', (sub) =>
+    sub
+      .addStringOption('expr', 'Expression to evaluate', true)
+      .setHandler(async (ctx) => {
+        const expr = ctx.getString('expr', true);
+        await ctx.reply(`Evaluating: ${expr}`);
+      }),
+  )
+  .build();
+```
+
+---
+
+## 🎯 Context Menu Commands
+
+Context menus allow users to right-click a user or a message in Discord and trigger bot actions.
+
+### User Context Menu (`defineUserCommand`)
+```typescript
+import { defineUserCommand, CustomEmbed } from 'cordcraft';
+
+export const UserInfoCommand = defineUserCommand({
+  name: 'View Profile',
+  cooldown: 5,
+  run: async (ctx) => {
+    // ctx.targetUser and ctx.targetMember are automatically populated
+    const user = ctx.targetUser;
+    const member = ctx.targetMember;
+
+    const embed = new CustomEmbed()
+      .setTitle(`${user.username}'s Profile`)
+      .setThumbnail(user.displayAvatarURL())
+      .addFields(
+        { name: 'User ID', value: user.id, inline: true },
+        { name: 'Joined', value: member?.joinedAt?.toLocaleDateString() ?? 'N/A', inline: true },
+      );
+
+    await ctx.reply({ embeds: [embed] });
+  },
+});
+```
+
+### Message Context Menu (`defineMessageCommand`)
+```typescript
+import { defineMessageCommand } from 'cordcraft';
+
+export const QuoteMessageCommand = defineMessageCommand({
+  name: 'Bookmark Message',
+  run: async (ctx) => {
+    // ctx.targetMessage is automatically populated
+    const msg = ctx.targetMessage;
+
+    await ctx.replySuccess(
+      'Message Saved',
+      `Saved message by **${msg.author.tag}**: "${msg.content.slice(0, 100)}"`,
+      true, // ephemeral
+    );
+  },
+});
+```
+
+---
+
+## 📂 Automatic File-System Module Loader & Hot-Reloading
+
+Stop manually importing and registering dozens of commands, events, and buttons! `client.loadModules` scans your project folders, automatically identifies definitions, and registers them into CordCraft.
+
+```typescript
+await client.loadModules({
+  commandsDir: './src/commands',       // Recursively loads slash and context menu commands
+  eventsDir: './src/events',           // Recursively loads event listeners
+  componentsDir: './src/components',   // Recursively loads buttons, select menus, and modals
+  watch: process.env.NODE_ENV === 'development', // 🔄 Hot-reloads files on save without restarting!
+});
+```
+
+### Hot-Reloading in Development
+When `watch: true` is enabled:
+- CordCraft monitors module directories using debounced file watchers.
+- When you edit and save a file, it unregisters previous handlers, busts the ESM/CJS module cache, and re-registers updated definitions in memory instantly.
+- When a file is deleted, its commands or components are cleanly detached.
+
+---
+
+## 🛡️ Middleware & Precondition Pipeline (Guards)
+
+CordCraft provides an extensible middleware and guard pipeline that intercepts commands, context menus, and interactions before your command logic executes.
+
+### 1. Global Middleware (`client.use`)
+Run logic across every interaction (e.g. logging, maintenance mode, global blacklist):
+```typescript
+client.use(async (ctx, next) => {
+  // Check global maintenance mode
+  const isMaintenance = await client.database.getKeyValueStore('settings').get('maintenance');
+  if (isMaintenance && !client.isOwner(ctx.user.id)) {
+    return ctx.replyWarning('Maintenance', 'The bot is undergoing scheduled maintenance.');
+  }
+
+  // Continue to next guard or command
+  await next();
+});
+```
+
+### 2. Command & Subcommand Guards
+Attach reusable guards to commands, subcommands, or context menus:
+```typescript
+import {
+  defineCommand,
+  defineGuard,
+  InVoiceChannel,
+  SameVoiceChannel,
+  HasRoles,
+  RateLimit,
+} from 'cordcraft';
+
+// Custom Guard
+export const HasVoted = defineGuard(async (ctx) => {
+  const voted = await checkTopGgVote(ctx.user.id);
+  if (!voted) {
+    await ctx.replyError('Vote Required', 'You must vote for the bot on top.gg to use this reward!');
+    return false; // Halts command execution
+  }
+  return true;
+}, 'HasVoted');
+
+export const PlayCommand = defineCommand({
+  name: 'play',
+  description: 'Play a music track',
+  guards: [InVoiceChannel, SameVoiceChannel], // 👈 Pre-packaged voice checks
+  run: async (ctx) => {
+    // Guaranteed that user is in the same voice channel!
+  },
+});
+
+export const PremiumCommand = defineCommand({
+  name: 'daily-premium',
+  description: 'Claim daily premium tokens',
+  guards: [
+    HasRoles('PREMIUM_ROLE_ID'),
+    RateLimit({ max: 1, windowSec: 86400, message: 'You can only claim this once every 24 hours.' }),
+  ],
+  run: async (ctx) => {
+    await ctx.replySuccess('Claimed!', 'Here are your premium tokens.');
+  },
+});
+```
+
+### Built-in Guards Library:
+CordCraft comes with a comprehensive suite of pre-built guards for every common Discord bot requirement:
+
+#### 📍 Channels & Execution Context
+- `GuildOnly`: Ensures command runs inside a server (blocks DMs).
+- `DmOnly`: Ensures command runs in Direct Messages (blocks servers).
+- `NsfwOnly`: Restricts command to Age-Restricted (NSFW) channels.
+- `ChannelTypeOnly(types)`: Restricts command to specific channel types (`GuildText`, `GuildVoice`, `AnnouncementThread`, etc.).
+- `AllowedChannels(channelIds)`: Whitelists specific channel IDs. **Supports static IDs, async database resolvers, or KeyValueStore descriptors!**
+- `DisallowedChannels(channelIds)`: Blacklists specific channel IDs. **Supports static IDs, async database resolvers, or KeyValueStore descriptors!**
+
+#### 🛡️ Permissions, Roles & Hierarchy
+- `OwnerOnly`: Restricts command exclusively to bot owners/superusers.
+- `RequireUserPermissions(permissions)`: Verifies invoking user has specific permissions with clean error formatting.
+- `RequireBotPermissions(permissions)`: Verifies the bot has required permissions in the channel.
+- `HasRoles(roleIds, 'any' | 'all')`: Restricts command to members possessing specific roles. **Supports static IDs, async database resolvers, or KeyValueStore descriptors!**
+- `HigherRoleThanTarget(optionName?)`: Moderation hierarchy guard! Ensures the moderator's highest role is strictly higher than the target member, and the bot's role is also higher.
+
+#### 💡 Dynamic Database & KeyValueStore Resolvers in Guards
+Guards can fetch configurations dynamically per guild directly from the database or KeyValueStore:
+```typescript
+// 1. Fetching allowed channel IDs from Database KeyValueStore
+AllowedChannels({ store: 'guild_config', key: (ctx) => `${ctx.guildId}:bot_channels` })
+
+// 2. Fetching moderator / admin roles dynamically via async database query
+HasRoles(async (ctx) => {
+  const store = ctx.client.database.getKeyValueStore('guild_roles');
+  const config = await store.get(ctx.guildId);
+  return config?.adminRoleId; // return single ID or array of IDs
+})
+
+// 3. Custom repository query
+AllowedChannels(async (ctx) => {
+  const settings = await ctx.client.database.getRepository('guild_settings').findById(ctx.guildId);
+  return settings?.whitelistedChannels ?? [];
+})
+```
+
+#### 👤 User & Target Validation
+- `BotNotTarget(optionName?)`: Prevents commands (rob, marry, warn, ban) from targeting bot accounts.
+- `SelfNotTarget(optionName?)`: Prevents users from targeting themselves.
+- `AccountAge(minAgeSeconds)`: Anti-alt & anti-raid guard! Enforces minimum Discord account age.
+- `ServerMemberAge(minJoinSeconds)`: Enforces minimum time a member has been in the server.
+
+#### 🎵 Audio & Voice Engine
+- `InVoiceChannel`: Verifies user is currently in a voice channel.
+- `BotInVoiceChannel`: Verifies the bot is currently in a voice channel.
+- `SameVoiceChannel`: Verifies user and bot are in the same voice channel.
+- `MusicPlaying`: Ensures audio is actively playing in the server.
+- `MusicPaused`: Ensures the music player is currently paused.
+- `MusicQueueNotEmpty`: Ensures there is at least one track in the music queue.
+
+#### ⏱️ Rate Limiting
+- `RateLimit({ max, windowSec, key?, message? })`: In-memory sliding window rate limiter per user/guild.
 
 ---
 
@@ -534,6 +855,198 @@ export const LeaderboardCommand = defineCommand({
     // Automatically renders buttons: ⏮️ ◀️ 1/3 ▶️ ⏭️
     await ctx.paginate(pages, { timeoutMs: 60_000, authorIdOnly: true });
   },
+});
+```
+
+---
+
+## ⚡ Optional Redis & In-Memory Caching
+
+Accelerate your bot with `client.cache`:
+
+```typescript
+// 1. Cache-Aside pattern: wrap(key, ttlSeconds, fn) queries the DB only on a cache miss
+const topUsers = await client.cache.wrap('leaderboard:top10', 60, () =>
+  client.database.getRepository('users').find({}, { sort: { xp: 'desc' }, limit: 10 }),
+);
+
+// 2. Direct key-value operations with TTL
+await client.cache.set('session:user_123', { token: 'xyz' }, 300);
+const session = await client.cache.get('session:user_123');
+
+// 3. Optional Redis backend (falls back to memory if ioredis/Redis is unavailable)
+const client = new BotClient({
+  cache: {
+    driver: 'redis',
+    defaultTTL: 300,
+    redis: { host: '127.0.0.1', port: 6379, password: process.env.REDIS_PASS, keyPrefix: 'mybot:' },
+  },
+});
+```
+
+---
+
+## ⏰ Background Tasks & Cron Scheduler
+
+Run recurring background jobs without external dependencies:
+
+```typescript
+// Cron job: run every day at midnight
+client.tasks.schedule('daily-cleanup', '0 0 * * *', async () => {
+  client.logger.info('Performing daily database maintenance...');
+  await client.database.getRepository('temp_codes').delete({ expiresAt: { $lt: new Date() } });
+});
+
+// Human-readable interval: update presence every 5 minutes
+client.tasks.interval('update-presence', '5m', async () => {
+  client.user?.setActivity(`${client.guilds.cache.size} servers!`);
+}, { runImmediately: true });
+
+// One-off timeout
+client.tasks.after('delayed-alert', '30s', async () => {
+  client.logger.info('30 seconds elapsed!');
+});
+```
+
+---
+
+## 🌐 Built-in Internationalization (i18n)
+
+Speak your users' native language automatically:
+
+```typescript
+// 1. Configure i18n
+const client = new BotClient({
+  i18n: {
+    defaultLocale: 'en-US',
+    localesDir: './locales', // loads ./locales/en-US.json, ./locales/es-ES.json, etc.
+  },
+});
+
+// 2. Use ctx.t in commands (automatically resolves user/guild locale)
+export const pingCommand = defineCommand({
+  name: 'ping',
+  description: 'Check latency',
+  run: async (ctx) => {
+    // en-US.json: { "ping": { "response": "Pong! {{latency}}ms" } }
+    const message = ctx.t('ping.response', { latency: ctx.client.ws.ping });
+    await ctx.reply(message);
+  },
+});
+```
+
+---
+
+## 🩺 Health Diagnostics & HTTP Probes
+
+Ship to Kubernetes, Docker, or Cloud Run with production-ready health checks:
+
+```typescript
+const client = new BotClient();
+
+// Start embedded HTTP probe server (node:http); closes automatically on client.stop()
+client.health.listen({ port: 8080, path: '/health' });
+
+// Serves:
+// GET /health  -> Full diagnostic JSON (Discord ws ping, DB latency, memory RSS/heap, uptime)
+// GET /live    -> 200 OK (Kubernetes liveness probe)
+// GET /ready   -> 200 OK when Discord WS & DB are connected; 503 Service Unavailable otherwise
+// GET /metrics -> Prometheus metrics scrape format
+```
+
+---
+
+## 🎨 Inline Component Handlers & Fluent UI DSL
+
+Attach button click and menu select callbacks inline without declaring separate component IDs:
+
+```typescript
+import { defineCommand, InlineActionRow, SmartEmbed, Markdown } from 'cordcraft';
+
+export const ConfirmCommand = defineCommand({
+  name: 'nuke',
+  description: 'Server wipe test with confirmation',
+  run: async (ctx) => {
+    const embed = SmartEmbed.warning('Dangerous Action', 'Do you wish to proceed?')
+      .addFieldIf(Boolean(ctx.guild), 'Server', Markdown.bold(ctx.guild?.name ?? 'DM'));
+
+    // Inline action row with auto-expiring callbacks
+    const row = InlineActionRow.buttons(
+      ctx.client,
+      {
+        label: 'Confirm',
+        style: 4, // Danger
+        authorIdOnly: ctx.user.id, // Only command author can click
+        maxUses: 1,
+        onClick: async (btnCtx) => {
+          await btnCtx.interaction.update({
+            embeds: [SmartEmbed.success('Confirmed', 'Action was carried out.')],
+            components: [],
+          });
+        },
+      },
+      {
+        label: 'Cancel',
+        style: 2, // Secondary
+        authorIdOnly: ctx.user.id,
+        maxUses: 1,
+        onClick: async (btnCtx) => {
+          await btnCtx.interaction.update({
+            embeds: [SmartEmbed.info('Cancelled', 'Action aborted.')],
+            components: [],
+          });
+        },
+      }
+    );
+
+    await ctx.reply({ embeds: [embed], components: [row] });
+  },
+});
+```
+
+---
+
+## 📬 Discord Mass-Action Queue
+
+Execute bulk actions with concurrency limits and automatic rate-limit backoff:
+
+```typescript
+import { MassActionQueue } from 'cordcraft';
+
+const queue = new MassActionQueue({
+  concurrency: 2,          // Max 2 concurrent REST operations
+  delayBetweenTasksMs: 75,  // Pacing delay to avoid burst limits
+  maxRetries: 3,           // Exponential backoff on HTTP 429
+});
+
+queue.on('progress', (p) => {
+  console.log(`Processed: ${p.completed}/${p.total} (${p.percentage}%)`);
+});
+
+// Enqueue bulk tasks
+await queue.addAll(guildMembers, async (member) => {
+  await member.roles.add(vipRoleId);
+});
+```
+
+---
+
+## 🎯 High-Level Events & Audit Log Matcher
+
+```typescript
+// Refined high-level events out of the box
+client.diffEngine.on('memberRoleAdd', (member, role) => {
+  client.logger.info(`${member.user.tag} received role "${role.name}"`);
+});
+
+client.diffEngine.on('voiceChannelSwitch', (member, oldChan, newChan) => {
+  client.logger.info(`${member.user.tag} moved to #${newChan.name}`);
+});
+
+// Asynchronous audit log executor resolution
+client.on('guildBanAdd', async (ban) => {
+  const entry = await client.auditLogs.findExecutor(ban.guild, 22, ban.user.id);
+  client.logger.warn(`${ban.user.tag} was banned by ${entry?.executor?.tag ?? 'Unknown'}`);
 });
 ```
 

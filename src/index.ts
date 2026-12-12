@@ -25,12 +25,49 @@ export * from './helpers/index.js';
 // Utilities (Logger)
 export * from './utils/index.js';
 
+// Middleware & Precondition Guards
+export * from './guards/index.js';
+
+// Module Loader & Hot-Reloading
+export * from './loader/index.js';
+
+// Caching & Redis Key Store
+export * from './cache/index.js';
+
+// Background Task & Cron Scheduler
+export * from './tasks/index.js';
+
+// Internationalization (i18n)
+export * from './i18n/index.js';
+
+// Health Check & Diagnostic Probes
+export * from './health/index.js';
+
+// Observability & Prometheus Metrics
+export * from './metrics/index.js';
+
+// Sharding & Cross-Process IPC
+export * from './sharding/index.js';
+
+// Discord Mass-Action Queue
+export * from './queue/index.js';
+
+// Fluent UI DSL & Inline Component Handlers
+export * from './ui/index.js';
+
+// External Webhook Ingestion Receiver
+export * from './webhooks/index.js';
+
+// Testing & Mocking Utilities
+export * from './testing/index.js';
+
 // Re-export common discord.js essentials for developer convenience
 export {
   GatewayIntentBits,
   Partials,
   PermissionFlagsBits,
   ApplicationCommandOptionType,
+  ApplicationCommandType,
   ButtonStyle,
   ComponentType,
   ChannelType,
