@@ -103,9 +103,13 @@ export class ComponentManager {
 
   registerMany(items: (ButtonDefinition | SelectMenuDefinition | ModalDefinition)[]): this {
     for (const item of items) {
-      if ('run' in item && 'customId' in item) {
-        // Distinguish based on handler or register where appropriate
-        this.buttons.push(item as ButtonDefinition);
+      if (!('run' in item && 'customId' in item)) continue;
+      if (item.type === 'select') {
+        this.registerSelectMenu(item as SelectMenuDefinition);
+      } else if (item.type === 'modal') {
+        this.registerModal(item as ModalDefinition);
+      } else {
+        this.registerButton(item as ButtonDefinition);
       }
     }
     return this;

@@ -3,16 +3,19 @@ import type { ButtonContext, ModalContext, SelectMenuContext } from '../core/Con
 export type ComponentPattern = string | RegExp;
 
 export interface ButtonDefinition {
+  type?: 'button';
   customId: ComponentPattern;
   run: (ctx: ButtonContext) => Promise<void> | void;
 }
 
 export interface SelectMenuDefinition {
+  type?: 'select';
   customId: ComponentPattern;
   run: (ctx: SelectMenuContext) => Promise<void> | void;
 }
 
 export interface ModalDefinition {
+  type?: 'modal';
   customId: ComponentPattern;
   run: (ctx: ModalContext) => Promise<void> | void;
 }
@@ -25,7 +28,7 @@ export function defineButton(
   customId: ComponentPattern,
   run: (ctx: ButtonContext) => Promise<void> | void,
 ): ButtonDefinition {
-  return { customId, run };
+  return { type: 'button', customId, run };
 }
 
 /**
@@ -35,7 +38,7 @@ export function defineSelectMenu(
   customId: ComponentPattern,
   run: (ctx: SelectMenuContext) => Promise<void> | void,
 ): SelectMenuDefinition {
-  return { customId, run };
+  return { type: 'select', customId, run };
 }
 
 /**
@@ -45,5 +48,5 @@ export function defineModal(
   customId: ComponentPattern,
   run: (ctx: ModalContext) => Promise<void> | void,
 ): ModalDefinition {
-  return { customId, run };
+  return { type: 'modal', customId, run };
 }
