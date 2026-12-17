@@ -46,6 +46,8 @@ import {
   getFrameworkEmojis,
   type FrameworkEmojis,
 } from '../helpers/Emojis.js';
+import { PresenceManager } from '../presence/PresenceManager.js';
+import type { PresenceManagerConfig } from '../presence/types.js';
 
 export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
   /** Discord Gateway intents. Defaults to [Guilds, GuildVoiceStates] if omitted */
@@ -95,6 +97,11 @@ export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
    * or Discord emoji objects (`{ id, name, animated }`).
    */
   emojis?: Partial<FrameworkEmojis>;
+  /**
+   * Built-in PresenceManager configuration (initial presence, interval rotation, template variables, persistence).
+   * Note: `presence` is reserved by discord.js `ClientOptions` (`Client.presence: ClientPresence`).
+   */
+  presenceManager?: PresenceManagerConfig;
 }
 
 export class BotClient extends Client {
@@ -117,6 +124,7 @@ export class BotClient extends Client {
   public readonly auditLogs: AuditLogMatcher;
   public readonly webhooks: WebhookManager;
   public readonly errors: ErrorBoundary;
+  public readonly presenceManager: PresenceManager;
   public readonly logger: ILogger;
   public readonly ownerIds: Set<string>;
   private readonly autoDeployConfig?: boolean | string;
@@ -195,6 +203,7 @@ export class BotClient extends Client {
     this.auditLogs = new AuditLogMatcher();
     this.webhooks = new WebhookManager(this);
     this.errors = new ErrorBoundary();
+    this.presenceManager = new PresenceManager(this, options.presenceManager);
     this.diffEngine.attach(this);
 
     if (options.emojis) {
@@ -394,6 +403,7 @@ export class BotClient extends Client {
    */
   async stop(): Promise<void> {
     this.logger.info('Shutting down bot...');
+    this.presenceManager.stopRotation();
     this.queue.clear();
     this.tasks.stopAll();
     await this.health.closeHttpServer();

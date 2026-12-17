@@ -20,6 +20,7 @@ import {
 } from '../core/Context.js';
 import type {
   AnyCommandDefinition,
+  ApplicationCommandDefinition,
   MessageCommandDefinition,
   PrefixCommandDefinition,
   SlashCommandDefinition,
@@ -81,6 +82,12 @@ export interface RegisterOptions {
 export interface DeployOptions {
   /** If true, forces deployment to Discord API even if commands are identical. Default: false */
   force?: boolean;
+  /** Override dev guild ID used for `devOnly` / `scope: 'guild'` commands. Defaults to `client.config.bot.guildId`. */
+  devGuildId?: string;
+  /** If true, skips auto-deploying guild-scoped commands during a global `deploy()`. Default: false */
+  skipGuildScoped?: boolean;
+  /** Optional custom REST-like client (useful for testing or custom REST proxies) */
+  rest?: Pick<REST, 'get' | 'put'>;
 }
 
 export interface DeployResult {
@@ -90,6 +97,10 @@ export interface DeployResult {
   updatedCount: number;
   deletedCount: number;
   scope: 'global' | 'guild';
+  /** Target guild ID when `scope === 'guild'` */
+  guildId?: string;
+  /** Per-guild deployment results when guild-scoped commands were also synced during a global deploy */
+  guildResults?: Record<string, DeployResult>;
 }
 
 function areOptionsEqual(
@@ -362,6 +373,15 @@ export class CommandManager {
     return this.prefixCommands;
   }
 
+  getAllPrefixCommands(): PrefixCommandDefinition[] {
+    return Array.from(this.prefixCommands.values());
+  }
+
+  /** Total number of registered prefix commands */
+  get prefixCommandCount(): number {
+    return this.prefixCommands.size;
+  }
+
   /**
    * Build a structured, category-grouped catalog of all registered slash, prefix,
    * user context, and message context commands — ideal for `/help` menus and dashboards.
@@ -499,12 +519,39 @@ export class CommandManager {
     return Array.from(this.messageCommands.values());
   }
 
-  getAllDefinitions(): AnyCommandDefinition[] {
+  getAllDefinitions(): ApplicationCommandDefinition[] {
     return [
       ...Array.from(this.commands.values()),
       ...Array.from(this.userCommands.values()),
       ...Array.from(this.messageCommands.values()),
     ];
+  }
+
+  /**
+   * Resolves target guild IDs for an application command, or returns `null` if the command is global.
+   * Returns an empty array `[]` if the command is marked `devOnly` / `scope: 'guild'` but no dev guild ID is configured.
+   */
+  getCommandGuildIds(cmd: ApplicationCommandDefinition, devGuildId?: string): string[] | null {
+    const explicit = cmd.guildIds?.filter(Boolean) ?? [];
+    const resolvedDevGuild =
+      devGuildId ??
+      this.client.config.bot.guildId ??
+      process.env.DEV_GUILD_ID ??
+      process.env.DISCORD_GUILD_ID;
+
+    if (explicit.length > 0) {
+      const ids = new Set(explicit);
+      if (cmd.devOnly && resolvedDevGuild) {
+        ids.add(resolvedDevGuild);
+      }
+      return Array.from(ids);
+    }
+
+    if (cmd.devOnly || cmd.scope === 'guild') {
+      return resolvedDevGuild ? [resolvedDevGuild] : [];
+    }
+
+    return null;
   }
 
   has(name: string): boolean {
@@ -515,16 +562,107 @@ export class CommandManager {
    * Intelligently deploys registered slash and context menu commands to Discord REST API.
    * Compares local commands with already deployed remote commands. If no changes are detected,
    * it skips the deployment to prevent duplicate registrations and Discord API rate limits!
+   *
+   * Supports per-command guild scoping (`guildIds`, `devOnly`, `scope: 'guild'`):
+   * - When deploying globally (`guildId` omitted), guild-scoped commands are excluded from the
+   *   global payload and automatically deployed to each of their target guilds.
+   * - When deploying to a specific `guildId`, deploys all global commands plus any guild-scoped
+   *   commands targeting that guild.
    */
   async deploy(guildId?: string, options: DeployOptions = {}): Promise<DeployResult> {
-    const token = this.client.token;
-    if (!token) {
-      throw new Error('Bot token is required to deploy commands.');
+    const rest =
+      options.rest ??
+      (() => {
+        const token = this.client.token;
+        if (!token) {
+          throw new Error('Bot token is required to deploy commands.');
+        }
+        return new REST({ version: '10' }).setToken(token);
+      })();
+
+    const clientId = this.client.user?.id ?? (await this.fetchClientId(rest));
+    const allDefinitions = this.getAllDefinitions();
+
+    // Case 1: Targeted single-guild deploy (e.g. dev/test guild)
+    if (guildId) {
+      const resolvedDevGuild =
+        options.devGuildId ??
+        this.client.config.bot.guildId ??
+        process.env.DEV_GUILD_ID ??
+        process.env.DISCORD_GUILD_ID;
+
+      const guildCommands = allDefinitions.filter((cmd) => {
+        const targetIds = this.getCommandGuildIds(cmd, options.devGuildId);
+        if (targetIds === null) return true; // global commands included in targeted guild deploy
+        if (targetIds.includes(guildId)) return true;
+        // If devOnly/scope:'guild' has no explicit guildIds and no configured devGuildId, allow deploying to this guild
+        if (
+          (cmd.devOnly || cmd.scope === 'guild') &&
+          (!cmd.guildIds || cmd.guildIds.length === 0) &&
+          !resolvedDevGuild
+        ) {
+          return true;
+        }
+        return false;
+      });
+
+      return this.syncScope(rest, clientId, guildCommands, guildId, options);
     }
 
-    const rest = new REST({ version: '10' }).setToken(token);
-    const clientId = this.client.user?.id ?? (await this.fetchClientId(rest));
+    // Case 2: Global deploy — partition global vs guild-scoped commands
+    const globalCommands: ApplicationCommandDefinition[] = [];
+    const guildMap = new Map<string, ApplicationCommandDefinition[]>();
+
+    for (const cmd of allDefinitions) {
+      const targetIds = this.getCommandGuildIds(cmd, options.devGuildId);
+      if (targetIds === null) {
+        globalCommands.push(cmd);
+        continue;
+      }
+
+      if (targetIds.length === 0) {
+        this.client.logger.warn(
+          `[Commands] Skipping "${cmd.name}" (devOnly / guild-scoped) because no dev guildId or guildIds were configured.`,
+        );
+        continue;
+      }
+
+      for (const targetGuildId of targetIds) {
+        if (!guildMap.has(targetGuildId)) {
+          guildMap.set(targetGuildId, []);
+        }
+        guildMap.get(targetGuildId)!.push(cmd);
+      }
+    }
+
+    const globalResult = await this.syncScope(rest, clientId, globalCommands, undefined, options);
+
+    if (!options.skipGuildScoped && guildMap.size > 0) {
+      const guildResults: Record<string, DeployResult> = {};
+      for (const [targetGuildId, cmds] of guildMap.entries()) {
+        guildResults[targetGuildId] = await this.syncScope(
+          rest,
+          clientId,
+          cmds,
+          targetGuildId,
+          options,
+        );
+      }
+      globalResult.guildResults = guildResults;
+    }
+
+    return globalResult;
+  }
+
+  private async syncScope(
+    rest: Pick<REST, 'get' | 'put'>,
+    clientId: string,
+    localCommands: ApplicationCommandDefinition[],
+    guildId: string | undefined,
+    options: DeployOptions,
+  ): Promise<DeployResult> {
     const scope: 'global' | 'guild' = guildId ? 'guild' : 'global';
+    const scopeLabel = guildId ? `guild:${guildId}` : 'global';
 
     const route = guildId
       ? Routes.applicationGuildCommands(clientId, guildId)
@@ -536,11 +674,10 @@ export class CommandManager {
       remoteCommands = (await rest.get(route)) as any[];
     } catch (err) {
       this.client.logger.warn(
-        `Failed to fetch existing remote commands from Discord: ${String(err)}. Will proceed with fresh deploy.`,
+        `Failed to fetch existing remote commands from Discord (${scopeLabel}): ${String(err)}. Will proceed with fresh deploy.`,
       );
     }
 
-    const localCommands = this.getAllDefinitions();
     // Unique key: `${type ?? 1}:${name}`
     const remoteByKey = new Map(
       remoteCommands.map((c) => [`${c.type ?? ApplicationCommandType.ChatInput}:${c.name}`, c]),
@@ -578,7 +715,7 @@ export class CommandManager {
 
     if (!hasChanges && !options.force) {
       this.client.logger.info(
-        `[Commands] All ${localCommands.length} commands are already in sync with Discord (${scope}). Skipping deployment.`,
+        `[Commands] All ${localCommands.length} commands are already in sync with Discord (${scopeLabel}). Skipping deployment.`,
       );
       return {
         deployed: false,
@@ -587,11 +724,12 @@ export class CommandManager {
         updatedCount: 0,
         deletedCount: 0,
         scope,
+        ...(guildId ? { guildId } : {}),
       };
     }
 
     this.client.logger.info(
-      `[Commands] Syncing ${localCommands.length} commands to Discord (${scope}) [${newCount} new, ${updatedCount} updated, ${deletedCount} removed]...`,
+      `[Commands] Syncing ${localCommands.length} commands to Discord (${scopeLabel}) [${newCount} new, ${updatedCount} updated, ${deletedCount} removed]...`,
     );
 
     const body: ApplicationCommandDataResolvable[] = localCommands.map((cmd) => {
@@ -617,7 +755,7 @@ export class CommandManager {
     await rest.put(route, { body });
 
     this.client.logger.info(
-      `[Commands] Successfully synchronized ${localCommands.length} commands with Discord!`,
+      `[Commands] Successfully synchronized ${localCommands.length} commands with Discord (${scopeLabel})!`,
     );
 
     return {
@@ -627,6 +765,7 @@ export class CommandManager {
       updatedCount,
       deletedCount,
       scope,
+      ...(guildId ? { guildId } : {}),
     };
   }
 
@@ -648,7 +787,7 @@ export class CommandManager {
     this.client.logger.info(`[Commands] Cleared all commands for ${guildId ? `guild ${guildId}` : 'global'}.`);
   }
 
-  private async fetchClientId(rest: REST): Promise<string> {
+  private async fetchClientId(rest: Pick<REST, 'get'>): Promise<string> {
     const current = (await rest.get(Routes.oauth2CurrentApplication())) as { id: string };
     return current.id;
   }

@@ -58,6 +58,20 @@ export interface SlashCommandDefinition {
   guildOnly?: boolean;
   /** Whether only bot owners can execute this command */
   ownerOnly?: boolean;
+  /**
+   * Deploy this command exclusively to these guild IDs (excluded from global deployment).
+   */
+  guildIds?: string[];
+  /**
+   * Marks this command as a developer-guild-only command.
+   * Automatically deploys only to the configured dev `guildId` and is excluded from global deploys.
+   */
+  devOnly?: boolean;
+  /**
+   * Explicit deployment scope ('global' | 'guild').
+   * When 'guild' is set without `guildIds`, uses the configured dev `guildId`.
+   */
+  scope?: 'global' | 'guild';
   /** Required permissions for the invoking user */
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
@@ -82,6 +96,20 @@ export interface UserCommandDefinition {
   guildOnly?: boolean;
   /** Whether only bot owners can execute this command */
   ownerOnly?: boolean;
+  /**
+   * Deploy this command exclusively to these guild IDs (excluded from global deployment).
+   */
+  guildIds?: string[];
+  /**
+   * Marks this command as a developer-guild-only command.
+   * Automatically deploys only to the configured dev `guildId` and is excluded from global deploys.
+   */
+  devOnly?: boolean;
+  /**
+   * Explicit deployment scope ('global' | 'guild').
+   * When 'guild' is set without `guildIds`, uses the configured dev `guildId`.
+   */
+  scope?: 'global' | 'guild';
   /** Required permissions for the invoking user */
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
@@ -104,6 +132,20 @@ export interface MessageCommandDefinition {
   guildOnly?: boolean;
   /** Whether only bot owners can execute this command */
   ownerOnly?: boolean;
+  /**
+   * Deploy this command exclusively to these guild IDs (excluded from global deployment).
+   */
+  guildIds?: string[];
+  /**
+   * Marks this command as a developer-guild-only command.
+   * Automatically deploys only to the configured dev `guildId` and is excluded from global deploys.
+   */
+  devOnly?: boolean;
+  /**
+   * Explicit deployment scope ('global' | 'guild').
+   * When 'guild' is set without `guildIds`, uses the configured dev `guildId`.
+   */
+  scope?: 'global' | 'guild';
   /** Required permissions for the invoking user */
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */

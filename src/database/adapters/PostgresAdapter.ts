@@ -10,6 +10,47 @@ import type {
   Repository,
 } from '../types.js';
 
+/**
+ * Parse a JSONB column value that is expected to be a record/object (for Repository<T>).
+ * Handles both driver-deserialized objects and stringified/double-encoded JSONB strings.
+ */
+function parseJsonbObject<T>(val: unknown): T {
+  let current: unknown = val;
+  for (let i = 0; i < 2 && typeof current === 'string'; i++) {
+    try {
+      current = JSON.parse(current);
+    } catch {
+      break;
+    }
+  }
+  return current as T;
+}
+
+/**
+ * Parse a JSONB column value for KeyValueStore<V>, where V may legitimately be a plain string.
+ * Only unwraps string values that look like serialized JSON objects or arrays so plain strings
+ * (e.g. "123", "Luma Coins") are preserved as strings.
+ */
+function parseJsonbValue<V>(val: unknown): V {
+  let current: unknown = val;
+  for (let i = 0; i < 2 && typeof current === 'string'; i++) {
+    const trimmed = current.trim();
+    if (
+      (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))
+    ) {
+      try {
+        current = JSON.parse(trimmed);
+        continue;
+      } catch {
+        break;
+      }
+    }
+    break;
+  }
+  return current as V;
+}
+
 export class PostgresRepository<T extends Identifiable, IdType = string | number>
   implements Repository<T, IdType>
 {
@@ -48,7 +89,7 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
       [String(id)],
     );
     if (res.rows.length === 0) return null;
-    return res.rows[0].data as T;
+    return parseJsonbObject<T>(res.rows[0].data);
   }
 
   async findOne(filter: Filter<T>): Promise<T | null> {
@@ -59,7 +100,7 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
   async find(filter?: Filter<T>, options?: FindOptions<T>): Promise<T[]> {
     await this.ensureTable();
     const res = await this.pool.query(`SELECT data FROM "${this.tableName}"`);
-    let items = res.rows.map((r) => r.data as T);
+    let items = res.rows.map((r) => parseJsonbObject<T>(r.data));
 
     if (filter) {
       items = items.filter((item) => matchesFilter(item, filter));
@@ -87,7 +128,7 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
     const now = Date.now();
 
     await this.pool.query(
-      `INSERT INTO "${this.tableName}" (id, data, created_at, updated_at) VALUES ($1, $2, $3, $4)`,
+      `INSERT INTO "${this.tableName}" (id, data, created_at, updated_at) VALUES ($1, ($2::text)::jsonb, $3, $4)`,
       [id, JSON.stringify(itemWithId), now, now],
     );
 
@@ -106,7 +147,7 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
         const id = String(item.id ?? crypto.randomUUID());
         const itemWithId = { ...item, id } as T;
         await client.query(
-          `INSERT INTO "${this.tableName}" (id, data, created_at, updated_at) VALUES ($1, $2, $3, $4)`,
+          `INSERT INTO "${this.tableName}" (id, data, created_at, updated_at) VALUES ($1, ($2::text)::jsonb, $3, $4)`,
           [id, JSON.stringify(itemWithId), now, now],
         );
         created.push(itemWithId);
@@ -135,7 +176,7 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
       for (const current of matches) {
         const updated = { ...current, ...updateData, id: current.id };
         await client.query(
-          `UPDATE "${this.tableName}" SET data = $1, updated_at = $2 WHERE id = $3`,
+          `UPDATE "${this.tableName}" SET data = ($1::text)::jsonb, updated_at = $2 WHERE id = $3`,
           [JSON.stringify(updated), now, String(current.id)],
         );
       }
@@ -154,11 +195,12 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
     const existing = await this.findById(id);
     if (!existing) return null;
 
-    const updated = { ...existing, ...updateData, id: existing.id } as T;
+    const base = typeof existing === 'object' && existing !== null ? existing : ({} as Partial<T>);
+    const updated = { ...base, ...updateData, id: (base as T).id ?? String(id) } as T;
     const now = Date.now();
 
     await this.pool.query(
-      `UPDATE "${this.tableName}" SET data = $1, updated_at = $2 WHERE id = $3`,
+      `UPDATE "${this.tableName}" SET data = ($1::text)::jsonb, updated_at = $2 WHERE id = $3`,
       [JSON.stringify(updated), now, String(id)],
     );
 
@@ -169,12 +211,13 @@ export class PostgresRepository<T extends Identifiable, IdType = string | number
     await this.ensureTable();
     const existing = await this.findById(id);
     const now = Date.now();
-    const item = { ...(existing ?? {}), ...data, id: String(id) } as T;
+    const base = typeof existing === 'object' && existing !== null ? existing : {};
+    const item = { ...base, ...data, id: String(id) } as T;
 
     await this.pool.query(
       `
       INSERT INTO "${this.tableName}" (id, data, created_at, updated_at)
-      VALUES ($1, $2, $3, $4)
+      VALUES ($1, ($2::text)::jsonb, $3, $4)
       ON CONFLICT (id) DO UPDATE SET
         data = EXCLUDED.data,
         updated_at = EXCLUDED.updated_at
@@ -254,9 +297,11 @@ export class PostgresKeyValueStore<V = unknown> implements KeyValueStore<V> {
           key VARCHAR(255) PRIMARY KEY,
           value JSONB NOT NULL,
           expires_at BIGINT
-        );
-        CREATE INDEX IF NOT EXISTS "idx_${this.tableName}_exp" ON "${this.tableName}" (expires_at);
+        )
       `);
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS "idx_${this.tableName}_exp" ON "${this.tableName}" (expires_at)`,
+      );
       this.tableReady = true;
     } finally {
       client.release();
@@ -279,7 +324,7 @@ export class PostgresKeyValueStore<V = unknown> implements KeyValueStore<V> {
       [key],
     );
     if (res.rows.length === 0) return null;
-    return res.rows[0].value as V;
+    return parseJsonbValue<V>(res.rows[0].value);
   }
 
   async getOrDefault(key: string, defaultValue: V): Promise<V> {
@@ -293,7 +338,7 @@ export class PostgresKeyValueStore<V = unknown> implements KeyValueStore<V> {
     await this.pool.query(
       `
       INSERT INTO "${this.tableName}" (key, value, expires_at)
-      VALUES ($1, $2, $3)
+      VALUES ($1, ($2::text)::jsonb, $3)
       ON CONFLICT (key) DO UPDATE SET
         value = EXCLUDED.value,
         expires_at = EXCLUDED.expires_at
@@ -320,7 +365,7 @@ export class PostgresKeyValueStore<V = unknown> implements KeyValueStore<V> {
     const res = await this.pool.query(`SELECT key, value FROM "${this.tableName}"`);
     const result: Record<string, V> = {};
     for (const row of res.rows) {
-      result[row.key] = row.value;
+      result[row.key] = parseJsonbValue<V>(row.value);
     }
     return result;
   }

@@ -15,13 +15,14 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 - [Interaction Contexts](./core/context.md) — `CommandContext`, `UserCommandContext`, `MessageCommandContext`, response helpers, and preset embeds.
 - [Logger & Observability](./core/logger.md) — Pino integration, pretty colorized output, tags, and structured JSON logs.
 - [Global Error Boundary](./core/error-boundary.md) — Intercept unhandled command, component, and event errors with `client.onError(...)`.
+- [PresenceManager](./core/presence.md) — Typed `client.presenceManager` activity helpers (`playing`, `watching`, `custom` + emoji), interval status rotation with `{guilds}`/`{users}` templates, and reconnect/restart persistence.
 
 ### ⚡ Commands & Routing
 - [Slash Commands](./commands/slash-commands.md) — Authoring commands with `defineCommand`, typed options, autocompletion, and guards.
 - [Prefix Commands](./commands/prefix-commands.md) — Message commands (`definePrefixCommand`), aliases, quoted arguments, mention prefix, and dynamic per-guild DB prefixes.
 - [Subcommands & CommandBuilder](./commands/subcommands.md) — Declarative subcommands, groups, and fluent chainable `CommandBuilder`.
 - [Context Menu Commands](./commands/context-menus.md) — Right-click User & Message context commands (`defineUserCommand`, `defineMessageCommand`).
-- [Smart Deployment & Sync](./commands/deployment.md) — Zero-redundant REST API diffing, duplicate command policies, and deployment scopes.
+- [Smart Deployment & Sync](./commands/deployment.md) — Zero-redundant REST API diffing, per-command guild scoping (`guildIds`, `devOnly`, `scope`), and duplicate command policies.
 
 ### 🗄️ Multi-Database Layer
 - [Database Overview](./database/overview.md) — Switching between SQLite, PostgreSQL, MySQL, and MongoDB with zero code changes.

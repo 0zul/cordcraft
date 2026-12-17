@@ -78,3 +78,23 @@ Place prefix commands directly in your `src/commands/` folder — `client.loadMo
 - **Mentions**: `ctx.getMentionedUser(i)`, `ctx.getMentionedMember(i)`, `ctx.getMentionedRole(i)`, `ctx.getMentionedChannel(i)`
 - **Replies**: `ctx.reply(...)`, `ctx.replySuccess(...)`, `ctx.replyError(...)`, `ctx.replyWarning(...)`, `ctx.replyInfo(...)`, `ctx.react(emoji)`
 - **Shortcuts**: `ctx.getRepository(...)`, `ctx.getKeyValueStore(...)`, `ctx.music`, `ctx.player`, `ctx.t(...)`
+
+---
+
+## 5. Inspecting Registered Prefix Commands
+
+`CommandManager` exposes public read accessors for registered prefix commands (useful for custom help menus, stats, or diagnostics):
+
+```typescript
+// Collection<string, PrefixCommandDefinition>
+const prefixMap = client.commands.getPrefixCommands();
+
+// PrefixCommandDefinition[]
+const prefixList = client.commands.getAllPrefixCommands();
+
+// Resolve by canonical name or alias
+const pingCmd = client.commands.getPrefixCommand('p');
+
+// Total count of registered prefix commands
+const count = client.commands.prefixCommandCount;
+```

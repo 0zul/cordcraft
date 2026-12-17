@@ -24,6 +24,7 @@ import {
 import { defineCommand } from '../commands/types.js';
 import { CommandBuilder } from '../commands/CommandBuilder.js';
 import { ModuleLoader } from '../loader/ModuleLoader.js';
+import { defineButton, defineSelectMenu, defineModal } from '../components/types.js';
 
 describe('Middleware & Precondition Pipeline (Guards)', () => {
   test('MiddlewarePipeline: executes global guards and passes context', async () => {
@@ -431,5 +432,74 @@ describe('Automatic File-System Module Loader & Hot-Reloading', () => {
 
     // Cleanup
     fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test('ModuleLoader & ComponentManager.registerMany: routes defineButton, defineSelectMenu, and defineModal to their respective registries', async () => {
+    const btnDef = defineButton('action:btn:{id}', async () => {});
+    const selDef = defineSelectMenu('setup:modules:{guildId}', async () => {});
+    const modDef = defineModal('ticket:modal:{ticketId}', async () => {});
+
+    assert.strictEqual(btnDef.type, 'button');
+    assert.strictEqual(selDef.type, 'select');
+    assert.strictEqual(modDef.type, 'modal');
+
+    // 1. Verify ComponentManager.registerMany dispatches by type
+    const client1 = new BotClient();
+    const hits1: string[] = [];
+    client1.components.registerMany([
+      defineButton('btn:{id}', async (ctx) => { hits1.push(`btn:${ctx.params.id}`); }),
+      defineSelectMenu('sel:{id}', async (ctx) => { hits1.push(`sel:${ctx.params.id}`); }),
+      defineModal('mod:{id}', async (ctx) => { hits1.push(`mod:${ctx.params.id}`); }),
+    ]);
+
+    await client1.components.handleButton({ customId: 'btn:1', user: { id: 'u1' } } as any);
+    await client1.components.handleSelectMenu({ customId: 'sel:2', values: ['a'], user: { id: 'u1' } } as any);
+    await client1.components.handleModal({ customId: 'mod:3', fields: { getTextInputValue: () => '' }, user: { id: 'u1' } } as any);
+    assert.deepStrictEqual(hits1, ['btn:1', 'sel:2', 'mod:3']);
+
+    // 2. Verify ModuleLoader registers components from componentsDir into correct registries
+    const compDir = path.join(tempDir, 'components_routing');
+    fs.mkdirSync(compDir, { recursive: true });
+    const compFile = path.join(compDir, 'mixed.ts');
+    const typesImportPath = path.resolve(process.cwd(), 'src/components/types.ts').replace(/\\/g, '/');
+
+    fs.writeFileSync(
+      compFile,
+      `
+      import { defineButton, defineSelectMenu, defineModal } from '${typesImportPath}';
+      export const myBtn = defineButton('loader:btn:{id}', async (ctx) => {
+        (ctx.interaction as any).__handled = 'button:' + ctx.params.id;
+      });
+      export const mySelect = defineSelectMenu('loader:sel:{guildId}', async (ctx) => {
+        (ctx.interaction as any).__handled = 'select:' + ctx.params.guildId;
+      });
+      export const myModal = defineModal('loader:mod:{ticketId}', async (ctx) => {
+        (ctx.interaction as any).__handled = 'modal:' + ctx.params.ticketId;
+      });
+      `,
+      'utf-8',
+    );
+
+    try {
+      const client2 = new BotClient();
+      const loader2 = new ModuleLoader(client2);
+      const loadRes = await loader2.load({ componentsDir: compDir });
+      assert.strictEqual(loadRes.components, 3);
+      assert.strictEqual(loadRes.errors.length, 0);
+
+      const btnInt: any = { customId: 'loader:btn:10', user: { id: 'u1' } };
+      const selInt: any = { customId: 'loader:sel:20', values: ['mod'], user: { id: 'u1' } };
+      const modInt: any = { customId: 'loader:mod:30', fields: { getTextInputValue: () => '' }, user: { id: 'u1' } };
+
+      await client2.components.handleButton(btnInt);
+      await client2.components.handleSelectMenu(selInt);
+      await client2.components.handleModal(modInt);
+
+      assert.strictEqual(btnInt.__handled, 'button:10');
+      assert.strictEqual(selInt.__handled, 'select:20');
+      assert.strictEqual(modInt.__handled, 'modal:30');
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });
