@@ -1,6 +1,16 @@
 # 🛠️ CordCraft
 
+[![npm version](https://img.shields.io/npm/v/cordcraft?style=flat-square&logo=npm&color=cb3837)](https://www.npmjs.com/package/cordcraft)
+[![npm downloads](https://img.shields.io/npm/dm/cordcraft?style=flat-square&logo=npm&color=blue)](https://www.npmjs.com/package/cordcraft)
+[![Documentation](https://img.shields.io/badge/docs-0zul.github.io%2Fcordcraft-5865F2?style=flat-square&logo=vitepress&logoColor=white)](https://0zul.github.io/cordcraft/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![discord.js](https://img.shields.io/badge/discord.js-v14-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.js.org/)
+[![Runtime](https://img.shields.io/badge/runtime-Node.js%20%7C%20Bun-111827?style=flat-square&logo=bun&logoColor=white)](https://bun.sh/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](./LICENSE)
+
 > An extensive, developer-friendly, fully-typed Discord Bot Framework for TypeScript with out-of-the-box support for **MongoDB**, **PostgreSQL**, **MySQL**, and **SQLite**.
+
+📚 **Documentation:** [https://0zul.github.io/cordcraft/](https://0zul.github.io/cordcraft/)
 
 ---
 
