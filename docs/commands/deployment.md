@@ -60,6 +60,9 @@ Supported on **Slash Commands** (`defineCommand`), **User Context Menus** (`defi
 | `guildIds` | `string[]` | Deploys the command **exclusively** to these guild IDs and excludes it from global deployment. |
 | `devOnly` | `boolean` | Marks the command as dev-guild-only. Automatically deploys only to your configured dev guild (`config.bot.guildId`, `DEV_GUILD_ID`, `DISCORD_GUILD_ID`, or `options.devGuildId`) and is **never** deployed globally. |
 | `scope` | `'global' \| 'guild'` | Explicit scope override. Setting `scope: 'guild'` without `guildIds` targets your configured dev guild. |
+| `allowDm` | `boolean` | Controls runtime DM execution when `devOnly` or `guildIds` is set (defaults to `true` for `devOnly`, `false` for `guildIds`-only). |
+
+> **Runtime Defense-in-Depth:** `devOnly`, `guildIds`, and `allowDm` are also enforced at **runtime** in `CommandManager.handleInteraction()`, `handleContextMenu()`, and `handleMessage()` (prefix commands). Application commands reply with an ephemeral error if invoked outside allowed guilds, while prefix commands silently ignore invocations in public guilds so they never leak.
 
 ### Example
 

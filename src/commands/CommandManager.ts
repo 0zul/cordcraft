@@ -528,10 +528,10 @@ export class CommandManager {
   }
 
   /**
-   * Resolves target guild IDs for an application command, or returns `null` if the command is global.
+   * Resolves target guild IDs for a command (application or prefix), or returns `null` if unscoped/global.
    * Returns an empty array `[]` if the command is marked `devOnly` / `scope: 'guild'` but no dev guild ID is configured.
    */
-  getCommandGuildIds(cmd: ApplicationCommandDefinition, devGuildId?: string): string[] | null {
+  getCommandGuildIds(cmd: AnyCommandDefinition, devGuildId?: string): string[] | null {
     const explicit = cmd.guildIds?.filter(Boolean) ?? [];
     const resolvedDevGuild =
       devGuildId ??
@@ -547,11 +547,34 @@ export class CommandManager {
       return Array.from(ids);
     }
 
-    if (cmd.devOnly || cmd.scope === 'guild') {
+    const isGuildScoped = cmd.devOnly || ('scope' in cmd && cmd.scope === 'guild');
+    if (isGuildScoped) {
       return resolvedDevGuild ? [resolvedDevGuild] : [];
     }
 
     return null;
+  }
+
+  /**
+   * Runtime defense-in-depth check for `devOnly`, `guildIds`, and `allowDm`.
+   * - Unscoped commands always return `true`.
+   * - In DMs (`!guildId`), allowed when `!guildOnly` and `allowDm` (defaults to `true` for `devOnly`, `false` for `guildIds`-only).
+   * - In a guild, allowed only when `guildId` is in the resolved allowed guild IDs.
+   */
+  private isGuildScopeAllowed(
+    command: AnyCommandDefinition,
+    guildId: string | null | undefined,
+  ): boolean {
+    const allowedGuildIds = this.getCommandGuildIds(command);
+    if (allowedGuildIds === null) return true;
+
+    if (!guildId) {
+      if (command.guildOnly) return false;
+      const allowDm = command.allowDm ?? Boolean(command.devOnly);
+      return allowDm;
+    }
+
+    return allowedGuildIds.includes(guildId);
   }
 
   has(name: string): boolean {
@@ -827,6 +850,16 @@ export class CommandManager {
       return;
     }
 
+    // 1b. Runtime devOnly / guildIds scope enforcement (defense-in-depth)
+    if (!this.isGuildScopeAllowed(command, interaction.guildId)) {
+      await ctx.replyError(
+        'Restricted Command',
+        'This command is not available in this server or channel.',
+        true,
+      );
+      return;
+    }
+
     // 2. Owner-only check
     if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
       await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
@@ -924,6 +957,15 @@ export class CommandManager {
         return;
       }
 
+      if (!this.isGuildScopeAllowed(command, interaction.guildId)) {
+        await ctx.replyError(
+          'Restricted Command',
+          'This command is not available in this server or channel.',
+          true,
+        );
+        return;
+      }
+
       if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
         await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
         return;
@@ -974,6 +1016,15 @@ export class CommandManager {
 
       if (command.guildOnly && !interaction.inGuild()) {
         await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+        return;
+      }
+
+      if (!this.isGuildScopeAllowed(command, interaction.guildId)) {
+        await ctx.replyError(
+          'Restricted Command',
+          'This command is not available in this server or channel.',
+          true,
+        );
         return;
       }
 
@@ -1077,6 +1128,11 @@ export class CommandManager {
     // 1. Guild-only check
     if (command.guildOnly && !message.guild) {
       await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+      return;
+    }
+
+    // 1b. Runtime devOnly / guildIds scope enforcement (silently ignored to avoid leaking existence in public guilds)
+    if (!this.isGuildScopeAllowed(command, message.guild?.id ?? message.guildId)) {
       return;
     }
 

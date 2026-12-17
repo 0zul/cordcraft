@@ -98,3 +98,27 @@ const pingCmd = client.commands.getPrefixCommand('p');
 // Total count of registered prefix commands
 const count = client.commands.prefixCommandCount;
 ```
+
+---
+
+## 6. Runtime `devOnly`, `guildIds`, and `allowDm` Scoping
+
+Prevent developer or staff prefix commands (like `!dev health`) from accidentally leaking output into public servers — even if invoked by a bot owner:
+
+```typescript
+import { definePrefixCommand } from 'cordcraft';
+
+export const DevHealthCommand = definePrefixCommand({
+  name: 'dev',
+  devOnly: true,   // Allowed in config.bot.guildId (or DEV_GUILD_ID / DISCORD_GUILD_ID)
+  ownerOnly: true, // Restricted to bot ownerIds
+  allowDm: true,   // Default true for devOnly (set false to block DMs)
+  run: async (ctx) => {
+    const report = await ctx.client.health.check();
+    await ctx.reply(`Status: ${report.status}`);
+  },
+});
+```
+
+- **Public guilds**: If a `devOnly` or `guildIds` prefix command is triggered in a non-allowed guild, CordCraft **silently ignores** it (no reply is sent) so its existence is never leaked in public channels.
+- **Direct Messages**: When `devOnly: true` (and `guildOnly` is not `true`), `allowDm` defaults to `true` so owners can run diagnostics privately in bot DMs. For `guildIds`-only commands, `allowDm` defaults to `false` unless explicitly set to `true`.
