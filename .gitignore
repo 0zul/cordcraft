@@ -5,3 +5,5 @@ dist/
 *.sqlite
 *.sqlite-journal
 *.log
+docs/.vitepress/dist/
+docs/.vitepress/cache/
