@@ -8,6 +8,7 @@
 - The **Music Manager** (`client.music`)
 - The **Middleware Pipeline** (`client.guards`)
 - The **Module Loader** (`client.loader`)
+- The **Presence Manager** (`client.presenceManager`)
 - The **Logger** (`client.logger`)
 
 ---
@@ -65,6 +66,7 @@ Starts the bot in safe sequence:
 
 ### `client.stop(): Promise<void>`
 Gracefully shuts down the bot:
+- Stops active presence rotation (`PresenceManager`).
 - Stops active directory watchers (`ModuleLoader`).
 - Disconnects all active music players and leaves voice channels.
 - Closes the Discord WebSocket gateway connection.
