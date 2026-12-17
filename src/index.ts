@@ -58,6 +58,9 @@ export * from './ui/index.js';
 // External Webhook Ingestion Receiver
 export * from './webhooks/index.js';
 
+// Bot Presence & Status Rotation Manager
+export * from './presence/index.js';
+
 // Testing & Mocking Utilities
 export * from './testing/index.js';
 
@@ -66,6 +69,7 @@ export {
   GatewayIntentBits,
   Partials,
   PermissionFlagsBits,
+  ActivityType,
   ApplicationCommandOptionType,
   ApplicationCommandType,
   ButtonStyle,
