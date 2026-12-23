@@ -72,6 +72,11 @@ export interface SlashCommandDefinition {
    * When 'guild' is set without `guildIds`, uses the configured dev `guildId`.
    */
   scope?: 'global' | 'guild';
+  /**
+   * Allow executing this command in Direct Messages when `devOnly` or `guildIds` is set.
+   * Defaults to `true` when `devOnly: true` (unless `guildOnly: true`), and `false` for `guildIds`-only commands.
+   */
+  allowDm?: boolean;
   /** Required permissions for the invoking user */
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
@@ -110,6 +115,11 @@ export interface UserCommandDefinition {
    * When 'guild' is set without `guildIds`, uses the configured dev `guildId`.
    */
   scope?: 'global' | 'guild';
+  /**
+   * Allow executing this command in Direct Messages when `devOnly` or `guildIds` is set.
+   * Defaults to `true` when `devOnly: true` (unless `guildOnly: true`), and `false` for `guildIds`-only commands.
+   */
+  allowDm?: boolean;
   /** Required permissions for the invoking user */
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
@@ -146,6 +156,11 @@ export interface MessageCommandDefinition {
    * When 'guild' is set without `guildIds`, uses the configured dev `guildId`.
    */
   scope?: 'global' | 'guild';
+  /**
+   * Allow executing this command in Direct Messages when `devOnly` or `guildIds` is set.
+   * Defaults to `true` when `devOnly: true` (unless `guildOnly: true`), and `false` for `guildIds`-only commands.
+   */
+  allowDm?: boolean;
   /** Required permissions for the invoking user */
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */
@@ -174,6 +189,20 @@ export interface PrefixCommandDefinition {
   guildOnly?: boolean;
   /** Whether only bot owners can execute this command */
   ownerOnly?: boolean;
+  /**
+   * Restrict runtime execution to these guild IDs (silently ignored in other guilds).
+   */
+  guildIds?: string[];
+  /**
+   * Restrict runtime execution to the configured dev guild (`config.bot.guildId` / `DEV_GUILD_ID` / `DISCORD_GUILD_ID`)
+   * and optionally bot DMs (`allowDm`, default `true`). Silently ignored in public guilds even for bot owners.
+   */
+  devOnly?: boolean;
+  /**
+   * Allow executing this prefix command in Direct Messages when `devOnly` or `guildIds` is set.
+   * Defaults to `true` when `devOnly: true` (unless `guildOnly: true`), and `false` for `guildIds`-only commands.
+   */
+  allowDm?: boolean;
   /** Required permissions for the invoking user */
   userPermissions?: PermissionResolvable[];
   /** Required permissions for the bot in the guild/channel */

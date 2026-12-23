@@ -102,6 +102,11 @@ export interface BotClientOptions extends Omit<ClientOptions, 'intents'> {
    * Note: `presence` is reserved by discord.js `ClientOptions` (`Client.presence: ClientPresence`).
    */
   presenceManager?: PresenceManagerConfig;
+  /**
+   * Store command cooldowns in `client.cache` (persists across restarts & syncs across shards with Redis).
+   * Defaults to `false` (in-memory per-process cooldowns).
+   */
+  cacheCooldowns?: boolean;
 }
 
 export class BotClient extends Client {
@@ -169,6 +174,9 @@ export class BotClient extends Client {
     this.commands = new CommandManager(this);
     if (this.config.commands.duplicatePolicy) {
       this.commands.setDefaultDuplicatePolicy(this.config.commands.duplicatePolicy);
+    }
+    if (options.cacheCooldowns) {
+      this.commands.useCacheCooldowns(true);
     }
 
     // 4. Initialize Event & Component Managers

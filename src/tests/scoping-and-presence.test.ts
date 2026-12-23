@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ActivityType, Routes, type PresenceData } from 'discord.js';
+import { ActivityType, MessageFlags, Routes, type PresenceData } from 'discord.js';
 import {
   BotClient,
   defineCommand,
@@ -189,6 +189,237 @@ describe('Per-Command Guild Scoping & Prefix Command Getters', () => {
       putCalls[0]!.body.map((c: any) => c.name).sort(),
       ['globalcmd', 'guildacmd'],
     );
+  });
+});
+
+describe('Runtime devOnly, guildIds & allowDm Enforcement', () => {
+  function createMockMessage(opts: {
+    content: string;
+    authorId: string;
+    guildId?: string | null;
+  }) {
+    const replies: any[] = [];
+    const message: any = {
+      content: opts.content,
+      author: { id: opts.authorId, bot: false, tag: 'Tester#0001' },
+      guild: opts.guildId ? { id: opts.guildId } : null,
+      guildId: opts.guildId ?? null,
+      channel: {
+        id: 'chan-1',
+        send: async (payload: any) => {
+          replies.push(payload);
+          return payload;
+        },
+      },
+      reply: async (payload: any) => {
+        replies.push(payload);
+        return payload;
+      },
+    };
+    return { message, replies };
+  }
+
+  function createMockSlashInteraction(opts: {
+    commandName: string;
+    userId: string;
+    guildId?: string | null;
+  }) {
+    const replies: any[] = [];
+    const interaction: any = {
+      commandName: opts.commandName,
+      user: { id: opts.userId, tag: 'Owner#0001' },
+      guildId: opts.guildId ?? null,
+      guild: opts.guildId ? { id: opts.guildId } : null,
+      channelId: 'chan-1',
+      replied: false,
+      deferred: false,
+      inGuild: () => Boolean(opts.guildId),
+      inCachedGuild: () => false,
+      options: {
+        getSubcommand: () => null,
+        getSubcommandGroup: () => null,
+      },
+      reply: async (payload: any) => {
+        interaction.replied = true;
+        replies.push(payload);
+        return payload;
+      },
+    };
+    return { interaction, replies };
+  }
+
+  test('devOnly prefix command: allowed in dev guild, allowed in DM (when allowDm !== false), silently blocked in public guild even for owners', async () => {
+    const client = new BotClient({
+      ownerIds: ['owner-1'],
+      prefix: '!',
+      config: { bot: { guildId: 'dev-guild-1' } },
+      logger: { level: 'error' },
+    });
+
+    const runs: string[] = [];
+    client.commands.register(
+      definePrefixCommand({
+        name: 'dev',
+        devOnly: true,
+        ownerOnly: true,
+        run: async (ctx) => {
+          runs.push(ctx.guildId ?? 'DM');
+          await ctx.reply('ok');
+        },
+      }),
+    );
+
+    client.commands.register(
+      definePrefixCommand({
+        name: 'devnodm',
+        devOnly: true,
+        ownerOnly: true,
+        allowDm: false,
+        run: async (ctx) => {
+          runs.push(`nodm:${ctx.guildId ?? 'DM'}`);
+        },
+      }),
+    );
+
+    // 1. Dev guild -> allowed
+    const devMsg = createMockMessage({
+      content: '!dev health',
+      authorId: 'owner-1',
+      guildId: 'dev-guild-1',
+    });
+    await client.commands.handleMessage(devMsg.message);
+    assert.deepStrictEqual(runs, ['dev-guild-1']);
+    assert.strictEqual(devMsg.replies.length, 1);
+
+    // 2. Bot DM -> allowed by default for devOnly when ownerOnly passes
+    const dmMsg = createMockMessage({
+      content: '!dev health',
+      authorId: 'owner-1',
+      guildId: null,
+    });
+    await client.commands.handleMessage(dmMsg.message);
+    assert.deepStrictEqual(runs, ['dev-guild-1', 'DM']);
+    assert.strictEqual(dmMsg.replies.length, 1);
+
+    // 3. Bot DM with allowDm: false -> silently blocked even for owner
+    const dmBlocked = createMockMessage({
+      content: '!devnodm',
+      authorId: 'owner-1',
+      guildId: null,
+    });
+    await client.commands.handleMessage(dmBlocked.message);
+    assert.deepStrictEqual(runs, ['dev-guild-1', 'DM']);
+    assert.strictEqual(dmBlocked.replies.length, 0);
+
+    // 4. Public guild -> silently blocked even for bot owner (no leak in public channel)
+    const publicMsg = createMockMessage({
+      content: '!dev health',
+      authorId: 'owner-1',
+      guildId: 'public-guild-999',
+    });
+    await client.commands.handleMessage(publicMsg.message);
+    assert.deepStrictEqual(runs, ['dev-guild-1', 'DM']);
+    assert.strictEqual(publicMsg.replies.length, 0);
+  });
+
+  test('guildIds prefix command enforces allowed guilds and respects allowDm opt-in', async () => {
+    const client = new BotClient({
+      prefix: '!',
+      logger: { level: 'error' },
+    });
+
+    const runs: string[] = [];
+    client.commands.register(
+      definePrefixCommand({
+        name: 'staff',
+        guildIds: ['staff-guild'],
+        run: async (ctx) => {
+          runs.push(`staff:${ctx.guildId ?? 'DM'}`);
+        },
+      }),
+    );
+    client.commands.register(
+      definePrefixCommand({
+        name: 'staffdm',
+        guildIds: ['staff-guild'],
+        allowDm: true,
+        run: async (ctx) => {
+          runs.push(`staffdm:${ctx.guildId ?? 'DM'}`);
+        },
+      }),
+    );
+
+    // Allowed guild
+    await client.commands.handleMessage(
+      createMockMessage({ content: '!staff', authorId: 'u1', guildId: 'staff-guild' }).message,
+    );
+    // Other guild -> blocked
+    await client.commands.handleMessage(
+      createMockMessage({ content: '!staff', authorId: 'u1', guildId: 'other-guild' }).message,
+    );
+    // DM without allowDm -> blocked for guildIds-only
+    await client.commands.handleMessage(
+      createMockMessage({ content: '!staff', authorId: 'u1', guildId: null }).message,
+    );
+    // DM with allowDm: true -> allowed
+    await client.commands.handleMessage(
+      createMockMessage({ content: '!staffdm', authorId: 'u1', guildId: null }).message,
+    );
+
+    assert.deepStrictEqual(runs, ['staff:staff-guild', 'staffdm:DM']);
+  });
+
+  test('slash command enforces devOnly & guildIds at runtime as defense-in-depth', async () => {
+    const client = new BotClient({
+      ownerIds: ['owner-1'],
+      config: { bot: { guildId: 'dev-guild-1' } },
+      logger: { level: 'error' },
+    });
+
+    const runs: string[] = [];
+    client.commands.register(
+      defineCommand({
+        name: 'devslash',
+        description: 'Dev slash command',
+        devOnly: true,
+        ownerOnly: true,
+        run: async (ctx) => {
+          runs.push(ctx.guildId ?? 'DM');
+        },
+      }),
+    );
+
+    // Public guild -> blocked with ephemeral error even for owner
+    const pub = createMockSlashInteraction({
+      commandName: 'devslash',
+      userId: 'owner-1',
+      guildId: 'public-guild-999',
+    });
+    await client.commands.handleInteraction(pub.interaction);
+    assert.deepStrictEqual(runs, []);
+    assert.strictEqual(pub.replies.length, 1);
+    assert.strictEqual(
+      Boolean((pub.replies[0]?.flags ?? 0) & MessageFlags.Ephemeral),
+      true,
+    );
+
+    // Dev guild -> allowed
+    const dev = createMockSlashInteraction({
+      commandName: 'devslash',
+      userId: 'owner-1',
+      guildId: 'dev-guild-1',
+    });
+    await client.commands.handleInteraction(dev.interaction);
+    assert.deepStrictEqual(runs, ['dev-guild-1']);
+
+    // DM -> allowed (devOnly defaults allowDm to true)
+    const dm = createMockSlashInteraction({
+      commandName: 'devslash',
+      userId: 'owner-1',
+      guildId: null,
+    });
+    await client.commands.handleInteraction(dm.interaction);
+    assert.deepStrictEqual(runs, ['dev-guild-1', 'DM']);
   });
 });
 

@@ -74,6 +74,7 @@ export default defineConfig({
           { text: 'Guards & Middleware', link: '/guards-and-middleware/guards' },
           { text: 'Module Loader & Hot-Reload', link: '/loader/module-loader' },
           { text: 'Interactive Components', link: '/components/interactive-components' },
+          { text: 'Components V2 & SmartContainer', link: '/ui/components-v2' },
           { text: 'Fluent UI & Inline Components', link: '/ui/fluent-ui-and-inline-components' },
           { text: 'Custom Framework Emojis', link: '/ui/custom-emojis' },
         ],

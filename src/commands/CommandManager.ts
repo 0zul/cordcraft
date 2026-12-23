@@ -180,9 +180,18 @@ export class CommandManager {
   private prefixCommands = new Collection<string, PrefixCommandDefinition>();
   private prefixAliases = new Map<string, string>();
   private cooldowns = new Collection<string, Collection<string, number>>();
+  private cacheCooldownsEnabled = false;
   private defaultDuplicatePolicy: DuplicatePolicy = 'warn';
 
   constructor(private readonly client: BotClient) {}
+
+  /**
+   * Enable or disable CacheManager-backed cooldowns (persists across restarts and syncs across shards when Redis is configured).
+   */
+  useCacheCooldowns(enabled = true): this {
+    this.cacheCooldownsEnabled = enabled;
+    return this;
+  }
 
   /**
    * Set default policy for handling duplicate command registrations.
@@ -528,10 +537,10 @@ export class CommandManager {
   }
 
   /**
-   * Resolves target guild IDs for an application command, or returns `null` if the command is global.
+   * Resolves target guild IDs for a command (application or prefix), or returns `null` if unscoped/global.
    * Returns an empty array `[]` if the command is marked `devOnly` / `scope: 'guild'` but no dev guild ID is configured.
    */
-  getCommandGuildIds(cmd: ApplicationCommandDefinition, devGuildId?: string): string[] | null {
+  getCommandGuildIds(cmd: AnyCommandDefinition, devGuildId?: string): string[] | null {
     const explicit = cmd.guildIds?.filter(Boolean) ?? [];
     const resolvedDevGuild =
       devGuildId ??
@@ -547,11 +556,34 @@ export class CommandManager {
       return Array.from(ids);
     }
 
-    if (cmd.devOnly || cmd.scope === 'guild') {
+    const isGuildScoped = cmd.devOnly || ('scope' in cmd && cmd.scope === 'guild');
+    if (isGuildScoped) {
       return resolvedDevGuild ? [resolvedDevGuild] : [];
     }
 
     return null;
+  }
+
+  /**
+   * Runtime defense-in-depth check for `devOnly`, `guildIds`, and `allowDm`.
+   * - Unscoped commands always return `true`.
+   * - In DMs (`!guildId`), allowed when `!guildOnly` and `allowDm` (defaults to `true` for `devOnly`, `false` for `guildIds`-only).
+   * - In a guild, allowed only when `guildId` is in the resolved allowed guild IDs.
+   */
+  private isGuildScopeAllowed(
+    command: AnyCommandDefinition,
+    guildId: string | null | undefined,
+  ): boolean {
+    const allowedGuildIds = this.getCommandGuildIds(command);
+    if (allowedGuildIds === null) return true;
+
+    if (!guildId) {
+      if (command.guildOnly) return false;
+      const allowDm = command.allowDm ?? Boolean(command.devOnly);
+      return allowDm;
+    }
+
+    return allowedGuildIds.includes(guildId);
   }
 
   has(name: string): boolean {
@@ -792,16 +824,31 @@ export class CommandManager {
     return current.id;
   }
 
-  private checkCooldown(commandName: string, userId: string, cooldownSec?: number): number | null {
+  private async checkCooldown(
+    commandName: string,
+    userId: string,
+    cooldownSec?: number,
+  ): Promise<number | null> {
     if (!cooldownSec || cooldownSec <= 0) return null;
+
+    const now = Date.now();
+    const cooldownAmount = cooldownSec * 1000;
+
+    if (this.cacheCooldownsEnabled && this.client.cache) {
+      const cacheKey = `cc:cooldown:${commandName}:${userId}`;
+      const expiresAt = await this.client.cache.get<number>(cacheKey);
+      if (typeof expiresAt === 'number' && now < expiresAt) {
+        return (expiresAt - now) / 1000;
+      }
+      await this.client.cache.set(cacheKey, now + cooldownAmount, Math.ceil(cooldownSec));
+      return null;
+    }
 
     if (!this.cooldowns.has(commandName)) {
       this.cooldowns.set(commandName, new Collection());
     }
 
-    const now = Date.now();
     const timestamps = this.cooldowns.get(commandName)!;
-    const cooldownAmount = cooldownSec * 1000;
 
     if (timestamps.has(userId)) {
       const expirationTime = timestamps.get(userId)! + cooldownAmount;
@@ -811,7 +858,8 @@ export class CommandManager {
     }
 
     timestamps.set(userId, now);
-    setTimeout(() => timestamps.delete(userId), cooldownAmount);
+    const timer = setTimeout(() => timestamps.delete(userId), cooldownAmount);
+    if (typeof timer.unref === 'function') timer.unref();
     return null;
   }
 
@@ -824,6 +872,16 @@ export class CommandManager {
     // 1. Guild-only check
     if (command.guildOnly && !interaction.inGuild()) {
       await ctx.replyError('Guild Only', 'This command can only be used inside a server.');
+      return;
+    }
+
+    // 1b. Runtime devOnly / guildIds scope enforcement (defense-in-depth)
+    if (!this.isGuildScopeAllowed(command, interaction.guildId)) {
+      await ctx.replyError(
+        'Restricted Command',
+        'This command is not available in this server or channel.',
+        true,
+      );
       return;
     }
 
@@ -861,7 +919,7 @@ export class CommandManager {
     }
 
     // 5. Cooldown check
-    const remainingCooldown = this.checkCooldown(command.name, interaction.user.id, command.cooldown);
+    const remainingCooldown = await this.checkCooldown(command.name, interaction.user.id, command.cooldown);
     if (remainingCooldown !== null) {
       await ctx.replyWarning(
         'Cooldown Active',
@@ -924,6 +982,15 @@ export class CommandManager {
         return;
       }
 
+      if (!this.isGuildScopeAllowed(command, interaction.guildId)) {
+        await ctx.replyError(
+          'Restricted Command',
+          'This command is not available in this server or channel.',
+          true,
+        );
+        return;
+      }
+
       if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
         await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
         return;
@@ -940,7 +1007,7 @@ export class CommandManager {
         }
       }
 
-      const remainingCooldown = this.checkCooldown(`user:${command.name}`, interaction.user.id, command.cooldown);
+      const remainingCooldown = await this.checkCooldown(`user:${command.name}`, interaction.user.id, command.cooldown);
       if (remainingCooldown !== null) {
         await ctx.replyWarning(
           'Cooldown Active',
@@ -977,6 +1044,15 @@ export class CommandManager {
         return;
       }
 
+      if (!this.isGuildScopeAllowed(command, interaction.guildId)) {
+        await ctx.replyError(
+          'Restricted Command',
+          'This command is not available in this server or channel.',
+          true,
+        );
+        return;
+      }
+
       if (command.ownerOnly && !this.client.isOwner(interaction.user.id)) {
         await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
         return;
@@ -993,7 +1069,7 @@ export class CommandManager {
         }
       }
 
-      const remainingCooldown = this.checkCooldown(`message:${command.name}`, interaction.user.id, command.cooldown);
+      const remainingCooldown = await this.checkCooldown(`message:${command.name}`, interaction.user.id, command.cooldown);
       if (remainingCooldown !== null) {
         await ctx.replyWarning(
           'Cooldown Active',
@@ -1080,6 +1156,11 @@ export class CommandManager {
       return;
     }
 
+    // 1b. Runtime devOnly / guildIds scope enforcement (silently ignored to avoid leaking existence in public guilds)
+    if (!this.isGuildScopeAllowed(command, message.guild?.id ?? message.guildId)) {
+      return;
+    }
+
     // 2. Owner-only check
     if (command.ownerOnly && !this.client.isOwner(message.author.id)) {
       await ctx.replyError('Permission Denied', 'This command is restricted to bot developers.');
@@ -1124,7 +1205,7 @@ export class CommandManager {
     }
 
     // 6. Cooldown check (recorded only after guards allow execution)
-    const remainingCooldown = this.checkCooldown(
+    const remainingCooldown = await this.checkCooldown(
       `prefix:${command.name}`,
       message.author.id,
       command.cooldown,

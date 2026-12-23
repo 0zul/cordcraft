@@ -68,6 +68,7 @@ Welcome to the official documentation for **CordCraft** — an extensive, develo
 - [Event Diffing & Audit Logs](./events/high-level-events-and-audit-logs.md) — Synthesized events (`memberRoleAdd`, `voiceChannelSwitch`, `memberBoost`), plus race-condition tolerant `AuditLogMatcher`.
 
 ### 🎨 Fluent UI DSL & Inline Components
+- [Components V2 & SmartContainer](./ui/components-v2.md) — First-class Discord Components V2 builders, `SmartContainer`, `ctx.replyV2`/`updateV2`, bitwise `MessageFlags`, and Voice Channel Status helpers.
 - [Fluent UI & Inline Components](./ui/fluent-ui-and-inline-components.md) — `SmartEmbed` conditional fields, markdown formatting helpers, and inline button/select callbacks with automatic TTL and use-limit cleanup.
 - [Custom Framework Emojis](./ui/custom-emojis.md) — Override built-in embed, paginator, and prompt button emojis with custom Discord emojis (`<:name:id>` / `<a:name:id>`).
 
