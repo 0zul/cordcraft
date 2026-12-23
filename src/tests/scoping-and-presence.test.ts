@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ActivityType, Routes, type PresenceData } from 'discord.js';
+import { ActivityType, MessageFlags, Routes, type PresenceData } from 'discord.js';
 import {
   BotClient,
   defineCommand,
@@ -398,7 +398,10 @@ describe('Runtime devOnly, guildIds & allowDm Enforcement', () => {
     await client.commands.handleInteraction(pub.interaction);
     assert.deepStrictEqual(runs, []);
     assert.strictEqual(pub.replies.length, 1);
-    assert.strictEqual(pub.replies[0]?.ephemeral, true);
+    assert.strictEqual(
+      Boolean((pub.replies[0]?.flags ?? 0) & MessageFlags.Ephemeral),
+      true,
+    );
 
     // Dev guild -> allowed
     const dev = createMockSlashInteraction({

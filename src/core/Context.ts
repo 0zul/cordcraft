@@ -1,26 +1,31 @@
 import {
+  ContainerBuilder,
+  MessageFlags,
+  TextDisplayBuilder,
   type AnySelectMenuInteraction,
   type Attachment,
   type AutocompleteInteraction,
   type ButtonInteraction,
   type ChatInputCommandInteraction,
+  type EmbedBuilder,
   type Guild,
   type GuildBasedChannel,
   type GuildMember,
   type InteractionEditReplyOptions,
   type InteractionReplyOptions,
   type InteractionResponse,
+  type InteractionUpdateOptions,
   type Message,
+  type MessageContextMenuCommandInteraction,
   type MessagePayload,
   type MessageReplyOptions,
   type ModalBuilder,
   type ModalSubmitInteraction,
   type Role,
   type TextBasedChannel,
+  type TopLevelComponentData,
   type User,
-  type EmbedBuilder,
   type UserContextMenuCommandInteraction,
-  type MessageContextMenuCommandInteraction,
 } from 'discord.js';
 import type { BotClient } from './BotClient.js';
 import type { DatabaseManager } from '../database/DatabaseManager.js';
@@ -35,7 +40,187 @@ import {
 } from '../helpers/Prompts.js';
 import type { InterpolationParams } from '../i18n/types.js';
 
+export type V2ComponentResolvable =
+  | TopLevelComponentData
+  | { toContainer(): ContainerBuilder }
+  | { toJSON(): any };
+
+export interface V2ReplyOptions {
+  ephemeral?: boolean;
+  files?: InteractionReplyOptions['files'];
+  allowedMentions?: InteractionReplyOptions['allowedMentions'];
+  flags?: number;
+}
+
+export interface V2EditReplyOptions {
+  files?: InteractionEditReplyOptions['files'];
+  allowedMentions?: InteractionEditReplyOptions['allowedMentions'];
+  flags?: number;
+}
+
+export interface V2UpdateOptions {
+  files?: InteractionUpdateOptions['files'];
+  allowedMentions?: InteractionUpdateOptions['allowedMentions'];
+  flags?: number;
+}
+
+export interface V2PrefixReplyOptions {
+  files?: MessageReplyOptions['files'];
+  allowedMentions?: MessageReplyOptions['allowedMentions'];
+  flags?: number;
+}
+
+/**
+ * Combine Discord bitwise MessageFlags cleanly (e.g. `IsComponentsV2 | Ephemeral`)
+ * without using deprecated `{ ephemeral: true }`.
+ */
+export function buildMessageFlags(options: {
+  ephemeral?: boolean;
+  v2?: boolean;
+  extraFlags?: number;
+}): number | undefined {
+  let flags = options.extraFlags ?? 0;
+  if (options.v2) flags |= MessageFlags.IsComponentsV2;
+  if (options.ephemeral) flags |= MessageFlags.Ephemeral;
+  return flags > 0 ? flags : undefined;
+}
+
+/**
+ * Normalize V2 components (unwrapping `SmartContainer` via `toContainer()` if present).
+ */
+export function normalizeV2Components(components: V2ComponentResolvable[]): any[] {
+  return components.map((c) => {
+    if (c && typeof (c as any).toContainer === 'function') {
+      return (c as { toContainer(): ContainerBuilder }).toContainer();
+    }
+    return c;
+  });
+}
+
+function hasV2Flag(flags: unknown): boolean {
+  if (typeof flags === 'number') {
+    return (flags & MessageFlags.IsComponentsV2) !== 0;
+  }
+  if (Array.isArray(flags)) {
+    return flags.includes(MessageFlags.IsComponentsV2);
+  }
+  if (flags && typeof (flags as any).has === 'function') {
+    return Boolean((flags as any).has(MessageFlags.IsComponentsV2));
+  }
+  return false;
+}
+
+function buildStatusV2Container(
+  title: string,
+  description: string | undefined,
+  accentColor: number,
+): ContainerBuilder {
+  const text = description ? `### ${title}\n${description}` : `### ${title}`;
+  return new ContainerBuilder()
+    .setAccentColor(accentColor)
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text));
+}
+
+async function sendStatusReply(
+  interaction: {
+    deferred: boolean;
+    replied: boolean;
+    message?: { flags?: any } | null;
+    reply: (payload: any) => Promise<any>;
+    editReply?: (payload: any) => Promise<any>;
+    followUp?: (payload: any) => Promise<any>;
+  },
+  isV2Context: boolean,
+  embed: EmbedBuilder,
+  title: string,
+  description: string | undefined,
+  accentColor: number,
+  ephemeral: boolean,
+): Promise<InteractionResponse | Message> {
+  const isV2 = isV2Context || hasV2Flag(interaction.message?.flags);
+
+  if (interaction.deferred || interaction.replied) {
+    if (isV2) {
+      // Discord forbids sending `embeds` on a Components V2 message (API 50035).
+      // Send a private ephemeral followUp so we don't corrupt the V2 message;
+      // fall back to a V2 status ContainerBuilder if followUp is unavailable.
+      if (typeof interaction.followUp === 'function') {
+        return interaction.followUp({
+          embeds: [embed],
+          flags: MessageFlags.Ephemeral,
+        });
+      }
+      if (typeof interaction.editReply === 'function') {
+        return interaction.editReply({
+          components: [buildStatusV2Container(title, description, accentColor)],
+          flags: MessageFlags.IsComponentsV2,
+        });
+      }
+    }
+    if (typeof interaction.editReply === 'function') {
+      return interaction.editReply({ embeds: [embed] });
+    }
+  }
+
+  const flags = buildMessageFlags({ ephemeral });
+  return interaction.reply({
+    embeds: [embed],
+    ...(flags !== undefined ? { flags } : {}),
+  });
+}
+
+function buildV2ReplyPayload(
+  components: V2ComponentResolvable[],
+  options: V2ReplyOptions = {},
+): InteractionReplyOptions {
+  const flags = buildMessageFlags({
+    v2: true,
+    ephemeral: options.ephemeral,
+    extraFlags: options.flags,
+  })!;
+  return {
+    components: normalizeV2Components(components),
+    flags,
+    ...(options.files ? { files: options.files } : {}),
+    ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
+  } as InteractionReplyOptions;
+}
+
+function buildV2EditPayload(
+  components: V2ComponentResolvable[],
+  options: V2EditReplyOptions = {},
+): InteractionEditReplyOptions {
+  const flags = buildMessageFlags({
+    v2: true,
+    extraFlags: options.flags,
+  })!;
+  return {
+    components: normalizeV2Components(components),
+    flags,
+    ...(options.files ? { files: options.files } : {}),
+    ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
+  } as InteractionEditReplyOptions;
+}
+
+function buildV2UpdatePayload(
+  components: V2ComponentResolvable[],
+  options: V2UpdateOptions = {},
+): InteractionUpdateOptions {
+  const flags = buildMessageFlags({
+    v2: true,
+    extraFlags: options.flags,
+  })!;
+  return {
+    components: normalizeV2Components(components),
+    flags,
+    ...(options.files ? { files: options.files } : {}),
+    ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
+  } as InteractionUpdateOptions;
+}
+
 export class CommandContext {
+  private isV2Message = false;
+
   constructor(
     public readonly client: BotClient,
     public readonly interaction: ChatInputCommandInteraction,
@@ -143,11 +328,16 @@ export class CommandContext {
     if (typeof options === 'string') {
       return this.interaction.reply({ content: options });
     }
+    if (hasV2Flag((options as InteractionReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
     return this.interaction.reply(options);
   }
 
   async deferReply(ephemeral = false): Promise<InteractionResponse> {
-    return this.interaction.deferReply({ ephemeral });
+    return ephemeral
+      ? this.interaction.deferReply({ flags: MessageFlags.Ephemeral })
+      : this.interaction.deferReply();
   }
 
   async editReply(
@@ -155,6 +345,9 @@ export class CommandContext {
   ): Promise<Message> {
     if (typeof options === 'string') {
       return this.interaction.editReply({ content: options });
+    }
+    if (hasV2Flag((options as InteractionEditReplyOptions).flags)) {
+      this.isV2Message = true;
     }
     return this.interaction.editReply(options);
   }
@@ -168,36 +361,57 @@ export class CommandContext {
     return this.interaction.followUp(options);
   }
 
+  /**
+   * Reply with Discord Components V2 (`MessageFlags.IsComponentsV2`).
+   * Automatically combines `MessageFlags.Ephemeral` when `options.ephemeral` is `true`.
+   */
+  async replyV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.reply(buildV2ReplyPayload(components, options));
+  }
+
+  /**
+   * Edit an existing reply with Discord Components V2 (`MessageFlags.IsComponentsV2`).
+   */
+  async editReplyV2(
+    components: V2ComponentResolvable[],
+    options: V2EditReplyOptions = {},
+  ): Promise<Message> {
+    this.isV2Message = true;
+    return this.interaction.editReply(buildV2EditPayload(components, options));
+  }
+
+  /**
+   * Send a follow-up message using Discord Components V2 (`MessageFlags.IsComponentsV2`).
+   */
+  async followUpV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<Message> {
+    return this.interaction.followUp(buildV2ReplyPayload(components, options));
+  }
+
   async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.success(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x2ecc71, ephemeral);
   }
 
   async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.error(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xe74c3c, ephemeral);
   }
 
   async replyWarning(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.warning(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xf39c12, ephemeral);
   }
 
   async replyInfo(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.info(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x3498db, ephemeral);
   }
 
   async paginate(pages: EmbedBuilder[], options?: PaginationOptions): Promise<Message | undefined> {
@@ -254,6 +468,8 @@ export class CommandContext {
 }
 
 export class ButtonContext {
+  private isV2Message = false;
+
   constructor(
     public readonly client: BotClient,
     public readonly interaction: ButtonInteraction,
@@ -280,6 +496,9 @@ export class ButtonContext {
     if (typeof options === 'string') {
       return this.interaction.reply({ content: options });
     }
+    if (hasV2Flag((options as InteractionReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
     return this.interaction.reply(options);
   }
 
@@ -288,27 +507,83 @@ export class ButtonContext {
   }
 
   async deferReply(ephemeral = false): Promise<InteractionResponse> {
-    return this.interaction.deferReply({ ephemeral });
+    return ephemeral
+      ? this.interaction.deferReply({ flags: MessageFlags.Ephemeral })
+      : this.interaction.deferReply();
+  }
+
+  async editReply(options: string | MessagePayload | InteractionEditReplyOptions): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.editReply({ content: options });
+    }
+    if (hasV2Flag((options as InteractionEditReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
+    return this.interaction.editReply(options);
+  }
+
+  async followUp(options: string | MessagePayload | InteractionReplyOptions): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.followUp({ content: options });
+    }
+    return this.interaction.followUp(options);
+  }
+
+  async replyV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.reply(buildV2ReplyPayload(components, options));
+  }
+
+  async editReplyV2(
+    components: V2ComponentResolvable[],
+    options: V2EditReplyOptions = {},
+  ): Promise<Message> {
+    this.isV2Message = true;
+    return this.interaction.editReply(buildV2EditPayload(components, options));
+  }
+
+  async followUpV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<Message> {
+    return this.interaction.followUp(buildV2ReplyPayload(components, options));
+  }
+
+  async updateV2(
+    components: V2ComponentResolvable[],
+    options: V2UpdateOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.update(buildV2UpdatePayload(components, options));
   }
 
   async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.success(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x2ecc71, ephemeral);
   }
 
   async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.error(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xe74c3c, ephemeral);
+  }
+
+  async replyWarning(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.warning(title, description);
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xf39c12, ephemeral);
+  }
+
+  async replyInfo(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.info(title, description);
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x3498db, ephemeral);
   }
 }
 
 export class SelectMenuContext {
+  private isV2Message = false;
+
   constructor(
     public readonly client: BotClient,
     public readonly interaction: AnySelectMenuInteraction,
@@ -339,6 +614,9 @@ export class SelectMenuContext {
     if (typeof options === 'string') {
       return this.interaction.reply({ content: options });
     }
+    if (hasV2Flag((options as InteractionReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
     return this.interaction.reply(options);
   }
 
@@ -347,27 +625,83 @@ export class SelectMenuContext {
   }
 
   async deferReply(ephemeral = false): Promise<InteractionResponse> {
-    return this.interaction.deferReply({ ephemeral });
+    return ephemeral
+      ? this.interaction.deferReply({ flags: MessageFlags.Ephemeral })
+      : this.interaction.deferReply();
+  }
+
+  async editReply(options: string | MessagePayload | InteractionEditReplyOptions): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.editReply({ content: options });
+    }
+    if (hasV2Flag((options as InteractionEditReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
+    return this.interaction.editReply(options);
+  }
+
+  async followUp(options: string | MessagePayload | InteractionReplyOptions): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.followUp({ content: options });
+    }
+    return this.interaction.followUp(options);
+  }
+
+  async replyV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.reply(buildV2ReplyPayload(components, options));
+  }
+
+  async editReplyV2(
+    components: V2ComponentResolvable[],
+    options: V2EditReplyOptions = {},
+  ): Promise<Message> {
+    this.isV2Message = true;
+    return this.interaction.editReply(buildV2EditPayload(components, options));
+  }
+
+  async followUpV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<Message> {
+    return this.interaction.followUp(buildV2ReplyPayload(components, options));
+  }
+
+  async updateV2(
+    components: V2ComponentResolvable[],
+    options: V2UpdateOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.update(buildV2UpdatePayload(components, options));
   }
 
   async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.success(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x2ecc71, ephemeral);
   }
 
   async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.error(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xe74c3c, ephemeral);
+  }
+
+  async replyWarning(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.warning(title, description);
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xf39c12, ephemeral);
+  }
+
+  async replyInfo(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.info(title, description);
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x3498db, ephemeral);
   }
 }
 
 export class ModalContext {
+  private isV2Message = false;
+
   constructor(
     public readonly client: BotClient,
     public readonly interaction: ModalSubmitInteraction,
@@ -398,27 +732,76 @@ export class ModalContext {
     if (typeof options === 'string') {
       return this.interaction.reply({ content: options });
     }
+    if (hasV2Flag((options as InteractionReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
     return this.interaction.reply(options);
   }
 
   async deferReply(ephemeral = false): Promise<InteractionResponse> {
-    return this.interaction.deferReply({ ephemeral });
+    return ephemeral
+      ? this.interaction.deferReply({ flags: MessageFlags.Ephemeral })
+      : this.interaction.deferReply();
+  }
+
+  async editReply(options: string | MessagePayload | InteractionEditReplyOptions): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.editReply({ content: options });
+    }
+    if (hasV2Flag((options as InteractionEditReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
+    return this.interaction.editReply(options);
+  }
+
+  async followUp(options: string | MessagePayload | InteractionReplyOptions): Promise<Message> {
+    if (typeof options === 'string') {
+      return this.interaction.followUp({ content: options });
+    }
+    return this.interaction.followUp(options);
+  }
+
+  async replyV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.reply(buildV2ReplyPayload(components, options));
+  }
+
+  async editReplyV2(
+    components: V2ComponentResolvable[],
+    options: V2EditReplyOptions = {},
+  ): Promise<Message> {
+    this.isV2Message = true;
+    return this.interaction.editReply(buildV2EditPayload(components, options));
+  }
+
+  async followUpV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<Message> {
+    return this.interaction.followUp(buildV2ReplyPayload(components, options));
   }
 
   async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.success(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x2ecc71, ephemeral);
   }
 
   async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.error(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xe74c3c, ephemeral);
+  }
+
+  async replyWarning(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.warning(title, description);
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xf39c12, ephemeral);
+  }
+
+  async replyInfo(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
+    const embed = CustomEmbed.info(title, description);
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x3498db, ephemeral);
   }
 }
 
@@ -442,6 +825,8 @@ export class AutocompleteContext {
 }
 
 export class UserCommandContext {
+  private isV2Message = false;
+
   constructor(
     public readonly client: BotClient,
     public readonly interaction: UserContextMenuCommandInteraction,
@@ -488,16 +873,24 @@ export class UserCommandContext {
     if (typeof options === 'string') {
       return this.interaction.reply({ content: options });
     }
+    if (hasV2Flag((options as InteractionReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
     return this.interaction.reply(options);
   }
 
   async deferReply(ephemeral = false): Promise<InteractionResponse> {
-    return this.interaction.deferReply({ ephemeral });
+    return ephemeral
+      ? this.interaction.deferReply({ flags: MessageFlags.Ephemeral })
+      : this.interaction.deferReply();
   }
 
   async editReply(options: string | MessagePayload | InteractionEditReplyOptions): Promise<Message> {
     if (typeof options === 'string') {
       return this.interaction.editReply({ content: options });
+    }
+    if (hasV2Flag((options as InteractionEditReplyOptions).flags)) {
+      this.isV2Message = true;
     }
     return this.interaction.editReply(options);
   }
@@ -509,36 +902,47 @@ export class UserCommandContext {
     return this.interaction.followUp(options);
   }
 
+  async replyV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.reply(buildV2ReplyPayload(components, options));
+  }
+
+  async editReplyV2(
+    components: V2ComponentResolvable[],
+    options: V2EditReplyOptions = {},
+  ): Promise<Message> {
+    this.isV2Message = true;
+    return this.interaction.editReply(buildV2EditPayload(components, options));
+  }
+
+  async followUpV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<Message> {
+    return this.interaction.followUp(buildV2ReplyPayload(components, options));
+  }
+
   async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.success(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x2ecc71, ephemeral);
   }
 
   async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.error(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xe74c3c, ephemeral);
   }
 
   async replyWarning(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.warning(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xf39c12, ephemeral);
   }
 
   async replyInfo(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.info(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x3498db, ephemeral);
   }
 
   async confirm(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
@@ -589,6 +993,8 @@ export class UserCommandContext {
 }
 
 export class MessageCommandContext {
+  private isV2Message = false;
+
   constructor(
     public readonly client: BotClient,
     public readonly interaction: MessageContextMenuCommandInteraction,
@@ -631,16 +1037,24 @@ export class MessageCommandContext {
     if (typeof options === 'string') {
       return this.interaction.reply({ content: options });
     }
+    if (hasV2Flag((options as InteractionReplyOptions).flags)) {
+      this.isV2Message = true;
+    }
     return this.interaction.reply(options);
   }
 
   async deferReply(ephemeral = false): Promise<InteractionResponse> {
-    return this.interaction.deferReply({ ephemeral });
+    return ephemeral
+      ? this.interaction.deferReply({ flags: MessageFlags.Ephemeral })
+      : this.interaction.deferReply();
   }
 
   async editReply(options: string | MessagePayload | InteractionEditReplyOptions): Promise<Message> {
     if (typeof options === 'string') {
       return this.interaction.editReply({ content: options });
+    }
+    if (hasV2Flag((options as InteractionEditReplyOptions).flags)) {
+      this.isV2Message = true;
     }
     return this.interaction.editReply(options);
   }
@@ -652,36 +1066,47 @@ export class MessageCommandContext {
     return this.interaction.followUp(options);
   }
 
+  async replyV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<InteractionResponse> {
+    this.isV2Message = true;
+    return this.interaction.reply(buildV2ReplyPayload(components, options));
+  }
+
+  async editReplyV2(
+    components: V2ComponentResolvable[],
+    options: V2EditReplyOptions = {},
+  ): Promise<Message> {
+    this.isV2Message = true;
+    return this.interaction.editReply(buildV2EditPayload(components, options));
+  }
+
+  async followUpV2(
+    components: V2ComponentResolvable[],
+    options: V2ReplyOptions = {},
+  ): Promise<Message> {
+    return this.interaction.followUp(buildV2ReplyPayload(components, options));
+  }
+
   async replySuccess(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.success(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x2ecc71, ephemeral);
   }
 
   async replyError(title: string, description?: string, ephemeral = true): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.error(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xe74c3c, ephemeral);
   }
 
   async replyWarning(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.warning(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0xf39c12, ephemeral);
   }
 
   async replyInfo(title: string, description?: string, ephemeral = false): Promise<InteractionResponse | Message> {
     const embed = CustomEmbed.info(title, description);
-    if (this.interaction.deferred || this.interaction.replied) {
-      return this.interaction.editReply({ embeds: [embed] });
-    }
-    return this.interaction.reply({ embeds: [embed], ephemeral });
+    return sendStatusReply(this.interaction, this.isV2Message, embed, title, description, 0x3498db, ephemeral);
   }
 
   async confirm(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
@@ -730,7 +1155,6 @@ export class MessageCommandContext {
     return this.client.i18n.translate(targetLocale, key, params);
   }
 }
-
 
 export class PrefixCommandContext {
   constructor(
@@ -804,6 +1228,19 @@ export class PrefixCommandContext {
       return this.message.reply({ content: options });
     }
     return this.message.reply(options);
+  }
+
+  async replyV2(
+    components: V2ComponentResolvable[],
+    options: V2PrefixReplyOptions = {},
+  ): Promise<Message> {
+    const flags = buildMessageFlags({ v2: true, extraFlags: options.flags })!;
+    return this.message.reply({
+      components: normalizeV2Components(components),
+      flags,
+      ...(options.files ? { files: options.files } : {}),
+      ...(options.allowedMentions ? { allowedMentions: options.allowedMentions } : {}),
+    } as MessageReplyOptions);
   }
 
   async replySuccess(title: string, description?: string): Promise<Message> {

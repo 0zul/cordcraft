@@ -1,10 +1,17 @@
-import type {
-  ButtonInteraction,
-  ChatInputCommandInteraction,
-  ModalSubmitInteraction,
+import {
+  MessageFlags,
+  type AnySelectMenuInteraction,
+  type ButtonInteraction,
+  type ChatInputCommandInteraction,
+  type ModalSubmitInteraction,
 } from 'discord.js';
 import { BotClient, type BotClientOptions } from '../core/BotClient.js';
-import { ButtonContext, CommandContext, ModalContext } from '../core/Context.js';
+import {
+  ButtonContext,
+  CommandContext,
+  ModalContext,
+  SelectMenuContext,
+} from '../core/Context.js';
 
 export interface MockUserOptions {
   id?: string;
@@ -55,6 +62,8 @@ export interface RecordedResponses {
   followUps: any[];
   updates: any[];
   modalsShown: any[];
+  /** Bitwise `flags` from every recorded reply, edit, update, or follow-up */
+  readonly flags: Array<number | undefined>;
   readonly lastReply: any;
 }
 
@@ -71,6 +80,19 @@ export interface MockButtonContextOptions {
   user?: MockUserOptions;
   guildId?: string | null;
   channelId?: string;
+  /** Mark the source message as having `MessageFlags.IsComponentsV2` */
+  isV2Message?: boolean;
+}
+
+export interface MockSelectMenuContextOptions {
+  customId?: string;
+  values?: string[];
+  params?: Record<string, string>;
+  user?: MockUserOptions;
+  guildId?: string | null;
+  channelId?: string;
+  /** Mark the source message as having `MessageFlags.IsComponentsV2` */
+  isV2Message?: boolean;
 }
 
 export interface MockModalContextOptions {
@@ -132,6 +154,9 @@ export function createMockCommandContext(
     followUps,
     updates,
     modalsShown,
+    get flags() {
+      return [...replies, ...edits, ...updates, ...followUps].map((p) => p?.flags);
+    },
     get lastReply() {
       return edits[edits.length - 1] ?? replies[replies.length - 1];
     },
@@ -321,6 +346,9 @@ export function createMockButtonContext(
     followUps,
     updates,
     modalsShown,
+    get flags() {
+      return [...replies, ...edits, ...updates, ...followUps].map((p) => p?.flags);
+    },
     get lastReply() {
       return updates[updates.length - 1] ?? edits[edits.length - 1] ?? replies[replies.length - 1];
     },
@@ -333,6 +361,12 @@ export function createMockButtonContext(
     guild: opts.guildId === null ? null : { id: opts.guildId ?? '200000000000000001' },
     guildId: opts.guildId === undefined ? '200000000000000001' : opts.guildId,
     channelId: opts.channelId ?? '300000000000000001',
+    message: {
+      flags: {
+        has: (flag: number) =>
+          Boolean(opts.isV2Message && flag === MessageFlags.IsComponentsV2),
+      },
+    },
     deferred: false,
     replied: false,
     isButton: () => true,
@@ -352,6 +386,10 @@ export function createMockButtonContext(
       edits.push(p);
       return p;
     },
+    followUp: async (p: any) => {
+      followUps.push(p);
+      return p;
+    },
     update: async (p: any) => {
       interaction.replied = true;
       updates.push(p);
@@ -361,6 +399,97 @@ export function createMockButtonContext(
 
   const ctx = new ButtonContext(testClient, interaction as ButtonInteraction, opts.params ?? {});
   return { ctx, client: testClient, interaction: interaction as ButtonInteraction, recorded };
+}
+
+/**
+ * Create a mock `SelectMenuContext` for unit-testing select menu component handlers.
+ */
+export function createMockSelectMenuContext(
+  client?: BotClient,
+  opts: MockSelectMenuContextOptions = {},
+): {
+  ctx: SelectMenuContext;
+  client: BotClient;
+  interaction: AnySelectMenuInteraction;
+  recorded: RecordedResponses;
+} {
+  const testClient = client ?? createTestClient();
+  const user = buildMockUser(opts.user);
+  const replies: any[] = [];
+  const edits: any[] = [];
+  const followUps: any[] = [];
+  const updates: any[] = [];
+  const modalsShown: any[] = [];
+
+  const recorded: RecordedResponses = {
+    replies,
+    edits,
+    followUps,
+    updates,
+    modalsShown,
+    get flags() {
+      return [...replies, ...edits, ...updates, ...followUps].map((p) => p?.flags);
+    },
+    get lastReply() {
+      return updates[updates.length - 1] ?? edits[edits.length - 1] ?? replies[replies.length - 1];
+    },
+  };
+
+  const interaction: any = {
+    customId: opts.customId ?? 'mock_select',
+    values: opts.values ?? [],
+    user,
+    member: opts.guildId === null ? null : { id: user.id, user },
+    guild: opts.guildId === null ? null : { id: opts.guildId ?? '200000000000000001' },
+    guildId: opts.guildId === undefined ? '200000000000000001' : opts.guildId,
+    channelId: opts.channelId ?? '300000000000000001',
+    message: {
+      flags: {
+        has: (flag: number) =>
+          Boolean(opts.isV2Message && flag === MessageFlags.IsComponentsV2),
+      },
+    },
+    deferred: false,
+    replied: false,
+    isAnySelectMenu: () => true,
+    reply: async (p: any) => {
+      interaction.replied = true;
+      replies.push(p);
+      return p;
+    },
+    deferUpdate: async () => {
+      interaction.deferred = true;
+    },
+    deferReply: async (p?: any) => {
+      interaction.deferred = true;
+      replies.push({ deferred: true, ...p });
+    },
+    editReply: async (p: any) => {
+      edits.push(p);
+      return p;
+    },
+    followUp: async (p: any) => {
+      followUps.push(p);
+      return p;
+    },
+    update: async (p: any) => {
+      interaction.replied = true;
+      updates.push(p);
+      return p;
+    },
+  };
+
+  const ctx = new SelectMenuContext(
+    testClient,
+    interaction as AnySelectMenuInteraction,
+    opts.params ?? {},
+  );
+  return {
+    ctx,
+    client: testClient,
+    interaction: interaction as AnySelectMenuInteraction,
+    recorded,
+  };
 }
 
 /**
@@ -389,6 +518,9 @@ export function createMockModalContext(
     followUps,
     updates,
     modalsShown,
+    get flags() {
+      return [...replies, ...edits, ...updates, ...followUps].map((p) => p?.flags);
+    },
     get lastReply() {
       return edits[edits.length - 1] ?? replies[replies.length - 1];
     },
@@ -418,6 +550,10 @@ export function createMockModalContext(
     },
     editReply: async (p: any) => {
       edits.push(p);
+      return p;
+    },
+    followUp: async (p: any) => {
+      followUps.push(p);
       return p;
     },
   };
