@@ -12,6 +12,8 @@ export interface InlineButtonOptions {
   emoji?: ComponentEmojiResolvable;
   disabled?: boolean;
   url?: string;
+  /** Discord monetization SKU ID for `ButtonStyle.Premium` buttons */
+  skuId?: string;
   onClick?: (ctx: ButtonContext) => Promise<void> | void;
   ttlMs?: number;
   maxUses?: number;

@@ -14,12 +14,18 @@ import {
   SectionBuilder,
   TextDisplayBuilder,
   ThumbnailBuilder,
+  ThumbnailSize,
   SeparatorBuilder,
   SeparatorSpacingSize,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   FileBuilder,
   LabelBuilder,
+  CollapsibleBuilder,
+  CollapsibleItemBuilder,
+  OverflowMenuBuilder,
+  OverflowMenuGroupBuilder,
+  ColorPickerBuilder,
   MessageFlags,
   SmartContainer,
 } from 'cordcraft';
@@ -79,10 +85,11 @@ await ctx.replyV2([card], { ephemeral: false });
 ### Available Methods
 - `.setAccentColor(color)` / `.setSpoiler(spoiler?)`
 - `.addText(markdown)` / `.addTextIf(condition, markdown)`
-- `.addHeaderSection(markdown, { thumbnailUrl | button })`
+- `.addHeaderSection(markdown, { thumbnailUrl, thumbnailSize?, button?, overflowMenu? })`
 - `.addSection(sectionBuilder)`
+- `.addCollapsible(...items)` — expandable `CollapsibleBuilder` accordion sections (discord.js 14.29+)
 - `.addDivider(spacing?, divider?)` / `.addSpacer(spacing?)`
-- `.addButtonRow(...buttons)` — accepts `ButtonBuilder` or `InlineButtonOptions`
+- `.addButtonRow(...buttons)` — accepts `ButtonBuilder` or `InlineButtonOptions` (including `InlineButton.premium(skuId)`)
 - `.addSelectRow(select)` — accepts any SelectMenuBuilder or `InlineSelectMenuOptions`
 - `.addActionRow(row)`
 - `.addMediaGallery(...items)` / `.addFile(url, { spoiler? })`
@@ -118,13 +125,68 @@ If `replyError` / `replySuccess` / `replyWarning` / `replyInfo` is called **afte
 
 ---
 
-## 4. Voice Channel Status Helper
-
-Set or clear a Discord Voice Channel's status message (`PUT /channels/{channelId}/voice-status`):
+## 4. V2 Paginator, V2 Confirm & V2 Modals (`LabelBuilder` + `ColorPickerBuilder`)
 
 ```typescript
-import { setVoiceChannelStatus, clearVoiceChannelStatus } from 'cordcraft';
+// Paginate SmartContainer / ContainerBuilder pages
+await ctx.paginateV2([page1, page2, page3], { ephemeral: false });
 
+// Components V2 confirmation card
+const ok = await ctx.confirmV2({
+  title: 'Delete Voice Room?',
+  description: 'All connected members will be moved out.',
+  confirmMessage: 'Room deleted.',
+});
+
+// Modern V2 Modal with LabelBuilder + ColorPickerBuilder (discord.js 14.29+)
+const submitted = await ctx.askModal({
+  title: 'Server Theme',
+  textDisplays: ['Customize your dashboard appearance below.'],
+  labels: [
+    {
+      label: 'Theme Name',
+      description: 'Shown on your embed headers',
+      textInput: { customId: 'name', placeholder: 'Midnight' },
+    },
+    {
+      label: 'Accent Color',
+      description: 'Pick a container accent color',
+      colorPicker: { customId: 'accent', defaultColor: 0x5865f2 },
+    },
+  ],
+});
+
+if (submitted) {
+  const name = submitted.getText('name');
+  const color = submitted.getColor('accent'); // number | null
+}
+```
+
+---
+
+## 5. Voice Channel Status & Guild Message Search (`discord.js@14.29.0`)
+
+```typescript
+import {
+  setVoiceChannelStatus,
+  clearVoiceChannelStatus,
+  searchGuildMessages,
+} from 'cordcraft';
+
+// Uses native VoiceChannel#setStatus() when cached, REST fallback when uncached
 await setVoiceChannelStatus(client, voiceChannelId, '🎮 Playing Valorant');
 await clearVoiceChannelStatus(client, voiceChannelId);
+
+// Listen for voice channel status diffs via EventDiffEngine
+client.diffEngine.on('voiceChannelStatusUpdate', (channel, oldStatus, newStatus) => {
+  client.logger.info(`${channel.name}: "${oldStatus}" -> "${newStatus}"`);
+});
+
+// Typed Guild#searchMessages() helper
+const { totalResults, messages } = await searchGuildMessages(guild, {
+  content: 'scam link',
+  limit: 25,
+  sortBy: 'timestamp',
+  sortOrder: 'desc',
+});
 ```

@@ -180,9 +180,18 @@ export class CommandManager {
   private prefixCommands = new Collection<string, PrefixCommandDefinition>();
   private prefixAliases = new Map<string, string>();
   private cooldowns = new Collection<string, Collection<string, number>>();
+  private cacheCooldownsEnabled = false;
   private defaultDuplicatePolicy: DuplicatePolicy = 'warn';
 
   constructor(private readonly client: BotClient) {}
+
+  /**
+   * Enable or disable CacheManager-backed cooldowns (persists across restarts and syncs across shards when Redis is configured).
+   */
+  useCacheCooldowns(enabled = true): this {
+    this.cacheCooldownsEnabled = enabled;
+    return this;
+  }
 
   /**
    * Set default policy for handling duplicate command registrations.
@@ -815,16 +824,31 @@ export class CommandManager {
     return current.id;
   }
 
-  private checkCooldown(commandName: string, userId: string, cooldownSec?: number): number | null {
+  private async checkCooldown(
+    commandName: string,
+    userId: string,
+    cooldownSec?: number,
+  ): Promise<number | null> {
     if (!cooldownSec || cooldownSec <= 0) return null;
+
+    const now = Date.now();
+    const cooldownAmount = cooldownSec * 1000;
+
+    if (this.cacheCooldownsEnabled && this.client.cache) {
+      const cacheKey = `cc:cooldown:${commandName}:${userId}`;
+      const expiresAt = await this.client.cache.get<number>(cacheKey);
+      if (typeof expiresAt === 'number' && now < expiresAt) {
+        return (expiresAt - now) / 1000;
+      }
+      await this.client.cache.set(cacheKey, now + cooldownAmount, Math.ceil(cooldownSec));
+      return null;
+    }
 
     if (!this.cooldowns.has(commandName)) {
       this.cooldowns.set(commandName, new Collection());
     }
 
-    const now = Date.now();
     const timestamps = this.cooldowns.get(commandName)!;
-    const cooldownAmount = cooldownSec * 1000;
 
     if (timestamps.has(userId)) {
       const expirationTime = timestamps.get(userId)! + cooldownAmount;
@@ -834,7 +858,8 @@ export class CommandManager {
     }
 
     timestamps.set(userId, now);
-    setTimeout(() => timestamps.delete(userId), cooldownAmount);
+    const timer = setTimeout(() => timestamps.delete(userId), cooldownAmount);
+    if (typeof timer.unref === 'function') timer.unref();
     return null;
   }
 
@@ -894,7 +919,7 @@ export class CommandManager {
     }
 
     // 5. Cooldown check
-    const remainingCooldown = this.checkCooldown(command.name, interaction.user.id, command.cooldown);
+    const remainingCooldown = await this.checkCooldown(command.name, interaction.user.id, command.cooldown);
     if (remainingCooldown !== null) {
       await ctx.replyWarning(
         'Cooldown Active',
@@ -982,7 +1007,7 @@ export class CommandManager {
         }
       }
 
-      const remainingCooldown = this.checkCooldown(`user:${command.name}`, interaction.user.id, command.cooldown);
+      const remainingCooldown = await this.checkCooldown(`user:${command.name}`, interaction.user.id, command.cooldown);
       if (remainingCooldown !== null) {
         await ctx.replyWarning(
           'Cooldown Active',
@@ -1044,7 +1069,7 @@ export class CommandManager {
         }
       }
 
-      const remainingCooldown = this.checkCooldown(`message:${command.name}`, interaction.user.id, command.cooldown);
+      const remainingCooldown = await this.checkCooldown(`message:${command.name}`, interaction.user.id, command.cooldown);
       if (remainingCooldown !== null) {
         await ctx.replyWarning(
           'Cooldown Active',
@@ -1180,7 +1205,7 @@ export class CommandManager {
     }
 
     // 6. Cooldown check (recorded only after guards allow execution)
-    const remainingCooldown = this.checkCooldown(
+    const remainingCooldown = await this.checkCooldown(
       `prefix:${command.name}`,
       message.author.id,
       command.cooldown,

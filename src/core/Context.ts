@@ -31,9 +31,14 @@ import type { BotClient } from './BotClient.js';
 import type { DatabaseManager } from '../database/DatabaseManager.js';
 import type { Identifiable, KeyValueStore, Repository } from '../database/types.js';
 import { CustomEmbed } from '../helpers/Embeds.js';
-import { createPaginator, type PaginationOptions } from '../helpers/Paginator.js';
+import {
+  createPaginator,
+  createPaginatorV2,
+  type PaginationOptions,
+} from '../helpers/Paginator.js';
 import {
   createConfirmPrompt,
+  createConfirmPromptV2,
   showAndAwaitModal,
   type AskModalOptions,
   type ConfirmOptions,
@@ -419,10 +424,29 @@ export class CommandContext {
   }
 
   /**
+   * Paginate Components V2 pages (`SmartContainer` / `ContainerBuilder`) with navigation buttons.
+   */
+  async paginateV2(
+    pages: V2ComponentResolvable[],
+    options?: PaginationOptions,
+  ): Promise<Message | undefined> {
+    this.isV2Message = true;
+    return createPaginatorV2(this.interaction, pages, options);
+  }
+
+  /**
    * Show a Confirm / Cancel button prompt and resolve to `true` (confirmed) or `false` (cancelled / timed out).
    */
   async confirm(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
     return createConfirmPrompt(this.interaction, messageOrOptions);
+  }
+
+  /**
+   * Show a Components V2 Confirm / Cancel card (`ContainerBuilder`) and resolve to `true` or `false`.
+   */
+  async confirmV2(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
+    this.isV2Message = true;
+    return createConfirmPromptV2(this.interaction, messageOrOptions);
   }
 
   /**
@@ -728,6 +752,31 @@ export class ModalContext {
     return this.interaction.fields.getTextInputValue(customId);
   }
 
+  /** Get the selected color integer from a V2 `ColorPickerBuilder` modal component (discord.js 14.29+). */
+  getColor(customId: string): number | null {
+    return this.interaction.fields.getPickedColor(customId);
+  }
+
+  /** Get selected values from a V2 `StringSelectMenuBuilder` inside a modal `LabelBuilder`. */
+  getStringSelectValues(customId: string): readonly string[] {
+    return this.interaction.fields.getStringSelectValues(customId);
+  }
+
+  /** Get boolean value from a V2 `Checkbox` modal component. */
+  getCheckbox(customId: string): boolean {
+    return this.interaction.fields.getCheckbox(customId);
+  }
+
+  /** Get selected values from a V2 `CheckboxGroup` modal component. */
+  getCheckboxGroup(customId: string): readonly string[] {
+    return this.interaction.fields.getCheckboxGroup(customId);
+  }
+
+  /** Get selected value from a V2 `RadioGroup` modal component. */
+  getRadioGroup(customId: string): string | null {
+    return this.interaction.fields.getRadioGroup(customId);
+  }
+
   async reply(options: string | MessagePayload | InteractionReplyOptions): Promise<InteractionResponse> {
     if (typeof options === 'string') {
       return this.interaction.reply({ content: options });
@@ -949,6 +998,14 @@ export class UserCommandContext {
     return createConfirmPrompt(this.interaction, messageOrOptions);
   }
 
+  /**
+   * Show a Components V2 Confirm / Cancel card (`ContainerBuilder`) and resolve to `true` or `false`.
+   */
+  async confirmV2(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
+    this.isV2Message = true;
+    return createConfirmPromptV2(this.interaction, messageOrOptions);
+  }
+
   async askModal(
     modalOrOptions: ModalBuilder | AskModalOptions,
     timeoutMs?: number,
@@ -1111,6 +1168,14 @@ export class MessageCommandContext {
 
   async confirm(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
     return createConfirmPrompt(this.interaction, messageOrOptions);
+  }
+
+  /**
+   * Show a Components V2 Confirm / Cancel card (`ContainerBuilder`) and resolve to `true` or `false`.
+   */
+  async confirmV2(messageOrOptions: string | ConfirmOptions): Promise<boolean> {
+    this.isV2Message = true;
+    return createConfirmPromptV2(this.interaction, messageOrOptions);
   }
 
   async askModal(

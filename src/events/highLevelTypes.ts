@@ -13,6 +13,11 @@ export interface HighLevelEvents {
   voiceUnmute: [member: GuildMember, type: 'self' | 'server'];
   voiceDeaf: [member: GuildMember, type: 'self' | 'server'];
   voiceUndeaf: [member: GuildMember, type: 'self' | 'server'];
+  voiceChannelStatusUpdate: [
+    channel: VoiceBasedChannel,
+    oldStatus: string | null,
+    newStatus: string | null,
+  ];
 }
 
 export interface AuditLogMatcherOptions {

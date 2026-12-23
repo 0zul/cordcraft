@@ -22,9 +22,16 @@ export class InlineButton {
   static build(client: BotClient, options: InlineButtonOptions): ButtonBuilder {
     const builder = new ButtonBuilder();
 
+    if (options.disabled !== undefined) builder.setDisabled(options.disabled);
+
+    if (options.skuId) {
+      builder.setStyle(ButtonStyle.Premium);
+      builder.setSKUId(options.skuId);
+      return builder;
+    }
+
     if (options.label) builder.setLabel(options.label);
     if (options.emoji) builder.setEmoji(resolveButtonEmoji(options.emoji as any));
-    if (options.disabled !== undefined) builder.setDisabled(options.disabled);
 
     if (options.url) {
       builder.setStyle(ButtonStyle.Link);
@@ -111,6 +118,10 @@ export class InlineButton {
 
   static link(url: string, label: string, extra?: Omit<InlineButtonOptions, 'url' | 'label' | 'style'>): ButtonBuilder {
     return InlineButton.build({} as any, { ...extra, url, label, style: ButtonStyle.Link });
+  }
+
+  static premium(skuId: string, extra?: Pick<InlineButtonOptions, 'disabled'>): ButtonBuilder {
+    return InlineButton.build({} as any, { ...extra, skuId, style: ButtonStyle.Premium });
   }
 }
 

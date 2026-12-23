@@ -2,11 +2,17 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ChannelSelectMenuBuilder,
+  CollapsibleBuilder,
+  CollapsibleItemBuilder,
   ContainerBuilder,
   FileBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   MentionableSelectMenuBuilder,
+  MenuActionItemBuilder,
+  MenuActionItemStyle,
+  OverflowMenuBuilder,
+  OverflowMenuGroupBuilder,
   RoleSelectMenuBuilder,
   SectionBuilder,
   SeparatorBuilder,
@@ -14,6 +20,7 @@ import {
   StringSelectMenuBuilder,
   TextDisplayBuilder,
   ThumbnailBuilder,
+  ThumbnailSize,
   UserSelectMenuBuilder,
   resolveColor,
   type APIContainerComponent,
@@ -31,6 +38,27 @@ export type AnySelectMenuBuilder =
   | ChannelSelectMenuBuilder
   | MentionableSelectMenuBuilder;
 
+export interface OverflowMenuItemInput {
+  label: string;
+  description?: string;
+  customId?: string;
+  style?: MenuActionItemStyle;
+  url?: string;
+  emoji?: any;
+  disabled?: boolean;
+  onClick?: InlineButtonOptions['onClick'];
+  ttlMs?: number;
+  maxUses?: number;
+  authorIdOnly?: string;
+}
+
+export interface OverflowMenuGroupInput {
+  /** Optional group header label */
+  label?: string;
+  /** Menu action items shown inside this overflow menu group */
+  items: (MenuActionItemBuilder | OverflowMenuItemInput)[];
+}
+
 export interface HeaderSectionAccessory {
   /** URL for a ThumbnailBuilder accessory */
   thumbnailUrl?: string;
@@ -38,8 +66,29 @@ export interface HeaderSectionAccessory {
   thumbnailDescription?: string;
   /** Whether the thumbnail should be blurred as a spoiler */
   thumbnailSpoiler?: boolean;
+  /** Thumbnail size (`ThumbnailSize.Small` | `Medium` | `Large` | etc., discord.js 14.29+) */
+  thumbnailSize?: ThumbnailSize;
   /** ButtonBuilder or InlineButtonOptions (auto-registers with ComponentManager if `client` was provided) */
   button?: ButtonBuilder | InlineButtonOptions;
+  /** OverflowMenuBuilder or group definitions for a "..." overflow action menu (discord.js 14.29+) */
+  overflowMenu?: OverflowMenuBuilder | OverflowMenuGroupInput[];
+}
+
+export interface CollapsibleItemInput {
+  /** Header label displayed on the collapsible toggle */
+  label: string;
+  /** Optional subtitle/description */
+  description?: string;
+  /** Whether this collapsible item starts expanded (default: false) */
+  expanded?: boolean;
+  /** Markdown text block(s) inside the collapsible body */
+  text?: string | string[];
+  /** Optional button row inside the collapsible body */
+  buttons?: (ButtonBuilder | InlineButtonOptions)[];
+  /** Optional select menu row inside the collapsible body */
+  select?: AnySelectMenuBuilder | InlineSelectMenuOptions;
+  /** Optional builder callback for full customization of the CollapsibleItemBuilder */
+  build?: (item: CollapsibleItemBuilder) => void;
 }
 
 export interface MediaGalleryItemInput {
@@ -102,8 +151,25 @@ export function inspectV2Payload(node: any): { componentCount: number; textLengt
   }
 
   if (Array.isArray(json.items)) {
-    // MediaGallery items count toward component tree
-    componentCount += json.items.length;
+    for (const item of json.items) {
+      if (item && typeof item === 'object' && Array.isArray(item.components)) {
+        // CollapsibleItem contains nested components
+        const sub = inspectV2Payload(item);
+        componentCount += sub.componentCount;
+        textLength += sub.textLength;
+      } else {
+        // MediaGallery items count toward component tree
+        componentCount += 1;
+      }
+    }
+  }
+
+  if (Array.isArray(json.groups)) {
+    for (const group of json.groups) {
+      const sub = inspectV2Payload(group);
+      componentCount += sub.componentCount;
+      textLength += sub.textLength;
+    }
   }
 
   return { componentCount, textLength };
@@ -182,7 +248,10 @@ export class SmartContainer {
   ): this {
     const lines = Array.isArray(markdown) ? markdown : [markdown];
 
-    if (!accessory || (!accessory.thumbnailUrl && !accessory.button)) {
+    if (
+      !accessory ||
+      (!accessory.thumbnailUrl && !accessory.button && !accessory.overflowMenu)
+    ) {
       for (const line of lines) {
         this.addText(line);
       }
@@ -201,13 +270,79 @@ export class SmartContainer {
       if (accessory.thumbnailSpoiler !== undefined) {
         thumb.setSpoiler(accessory.thumbnailSpoiler);
       }
+      if (accessory.thumbnailSize !== undefined) {
+        thumb.setSize(accessory.thumbnailSize);
+      }
       section.setThumbnailAccessory(thumb);
     } else if (accessory.button) {
       const btn = this.resolveButton(accessory.button);
       section.setButtonAccessory(btn);
+    } else if (accessory.overflowMenu) {
+      const menu = this.resolveOverflowMenu(accessory.overflowMenu);
+      section.setOverflowMenuAccessory(menu);
     }
 
     this.container.addSectionComponents(section);
+    return this;
+  }
+
+  /**
+   * Add a `CollapsibleBuilder` (expandable accordion section, discord.js 14.29+) to this container.
+   */
+  addCollapsible(
+    ...items: (CollapsibleBuilder | CollapsibleItemBuilder | CollapsibleItemInput)[]
+  ): this {
+    if (items.length === 0) return this;
+
+    // If a pre-built CollapsibleBuilder was passed directly, add it directly
+    if (items.length === 1 && items[0] instanceof CollapsibleBuilder) {
+      this.container.addCollapsibleComponents(items[0]);
+      return this;
+    }
+
+    const builtItems: CollapsibleItemBuilder[] = [];
+    for (const entry of items) {
+      if (entry instanceof CollapsibleBuilder) {
+        this.container.addCollapsibleComponents(entry);
+        continue;
+      }
+      if (entry instanceof CollapsibleItemBuilder) {
+        builtItems.push(entry);
+        continue;
+      }
+      const item = new CollapsibleItemBuilder().setLabel(entry.label);
+      if (entry.description) item.setDescription(entry.description);
+      if (entry.expanded !== undefined) item.setExpanded(entry.expanded);
+
+      if (entry.text) {
+        const blocks = Array.isArray(entry.text) ? entry.text : [entry.text];
+        item.addTextDisplayComponents(
+          ...blocks.map((t) => new TextDisplayBuilder().setContent(t)),
+        );
+      }
+      if (entry.buttons && entry.buttons.length > 0) {
+        const builtBtns = entry.buttons.map((b) => this.resolveButton(b));
+        item.addActionRowComponents(
+          new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(...builtBtns),
+        );
+      }
+      if (entry.select) {
+        const builtSel = this.resolveSelect(entry.select);
+        item.addActionRowComponents(
+          new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(builtSel),
+        );
+      }
+      if (entry.build) {
+        entry.build(item);
+      }
+      builtItems.push(item);
+    }
+
+    if (builtItems.length > 0) {
+      this.container.addCollapsibleComponents(
+        new CollapsibleBuilder().addItems(...builtItems),
+      );
+    }
     return this;
   }
 
@@ -387,5 +522,79 @@ export class SmartContainer {
       );
     }
     return InlineSelectMenu.build(this.client, input);
+  }
+
+  private resolveOverflowMenu(
+    input: OverflowMenuBuilder | OverflowMenuGroupInput[],
+  ): OverflowMenuBuilder {
+    if (input instanceof OverflowMenuBuilder) return input;
+    const groups = input.map((g) => {
+      const group = new OverflowMenuGroupBuilder();
+      if (g.label) group.setLabel(g.label);
+      const items = g.items.map((item) => this.resolveMenuActionItem(item));
+      group.addComponents(...items);
+      return group;
+    });
+    return new OverflowMenuBuilder().addGroups(...groups);
+  }
+
+  private resolveMenuActionItem(
+    input: MenuActionItemBuilder | OverflowMenuItemInput,
+  ): MenuActionItemBuilder {
+    if (input instanceof MenuActionItemBuilder) return input;
+
+    const builder = new MenuActionItemBuilder().setLabel(input.label);
+    if (input.description) builder.setDescription(input.description);
+    if (input.emoji) builder.setEmoji(input.emoji);
+    if (input.disabled !== undefined) builder.setDisabled(input.disabled);
+
+    if (input.url) {
+      builder.setStyle(MenuActionItemStyle.Link).setURL(input.url);
+      return builder;
+    }
+
+    const customId = input.customId ?? `__cc_omi_${Date.now()}_${Math.floor(Math.random() * 1e6)}__`;
+    builder.setStyle(input.style ?? MenuActionItemStyle.Default).setCustomId(customId);
+
+    if (input.onClick) {
+      if (!this.client) {
+        throw new Error(
+          'SmartContainer requires a BotClient instance (new SmartContainer(client)) to auto-register OverflowMenuItemInput.onClick handlers.',
+        );
+      }
+      const maxUses = input.maxUses ?? 1;
+      const ttlMs = input.ttlMs ?? 10 * 60 * 1000;
+      let uses = 0;
+      const client = this.client;
+
+      const def = {
+        type: 'button' as const,
+        customId,
+        run: async (ctx: any) => {
+          if (input.authorIdOnly && ctx.user.id !== input.authorIdOnly) {
+            await ctx.replyError('Unauthorized', 'You cannot interact with this action.');
+            return;
+          }
+          uses++;
+          await input.onClick!(ctx);
+          if (maxUses > 0 && uses >= maxUses) {
+            client.components.unregister(def);
+            if (timer) clearTimeout(timer);
+          }
+        },
+      };
+
+      const timer =
+        ttlMs > 0
+          ? setTimeout(() => {
+              client.components.unregister(def);
+            }, ttlMs)
+          : undefined;
+      if (timer && typeof timer.unref === 'function') timer.unref();
+
+      client.components.registerButton(def);
+    }
+
+    return builder;
   }
 }
